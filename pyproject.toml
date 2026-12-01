@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "mosaic-stash"
+description = "Stash plugin for mosaic: sends markers to Stash and loads them from it"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["mosaic>=0.1,<1", "mosaic-tagger>=0.1,<1", "httpx"]
+dynamic = ["version"]
+
+# Enabled once mosaic loads plugins:
+# [project.entry-points."mosaic.plugins"]
+# stash = "mosaic_stash:StashPlugin"
+
+[tool.hatch.version]
+path = "src/mosaic_stash/__init__.py"
+
+[tool.ruff]
+line-length = 110
+
+[tool.ruff.lint]
+select = ["F", "I"]
