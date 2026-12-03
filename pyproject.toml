@@ -4,17 +4,16 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mosaic-stash"
-description = "Stash plugin for mosaic: sends markers to Stash and loads them from it"
+description = "Stash plugin for mosaic: find scenes by performers and tags, and play them"
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-dependencies = ["mosaic>=0.1,<1", "mosaic-tagger>=0.1,<1", "httpx"]
+dependencies = ["mosaic>=0.1,<1", "mosaic-tagger>=0.1,<1"]
 dynamic = ["version"]
 
-# Enabled once mosaic loads plugins:
-# [project.entry-points."mosaic.plugins"]
-# stash = "mosaic_stash:StashPlugin"
+[project.entry-points."mosaic.plugins"]
+stash = "mosaic_stash:StashPlugin"
 
 [tool.hatch.version]
 path = "src/mosaic_stash/__init__.py"
@@ -24,3 +23,10 @@ line-length = 110
 
 [tool.ruff.lint]
 select = ["F", "I"]
+
+[tool.ruff.lint.isort]
+split-on-trailing-comma = false
+known-first-party = ["mosaic_stash"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

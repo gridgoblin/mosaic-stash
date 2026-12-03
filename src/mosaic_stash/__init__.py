@@ -1,8 +1,12 @@
-"""mosaic-stash: sends mosaic's markers to a Stash instance, and loads Stash's markers
-into mosaic when a file is opened.
+"""mosaic-stash: finds Stash's scenes by performers, tags and words, and plays them in
+mosaic. Later, it will also send mosaic's markers to Stash and load Stash's markers
+(pull.py, push.py, sync.py: not written yet).
 
-It builds on the tagger (context.service("markers")); the tagger knows nothing of it.
-StashPlugin (setup, shutdown) is not written yet.
+It builds on the tagger (context.service("markers")) for the markers; the tagger knows
+nothing of it.
 """
 
+from .plugin import StashPlugin
+
 __version__ = "0.1.0"
+__all__ = ["StashPlugin"]

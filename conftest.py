@@ -1,0 +1,87 @@
+"""mosaic's fixtures (hidden compositor, test window: see mosaic's src/mosaic/testing.py),
+and a fake Stash."""
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+pytest_plugins = ["mosaic.testing"]
+
+PERFORMERS = [{"id": "1", "name": "Alice Example"}, {"id": "2", "name": "Bob Sample"},
+              {"id": "3", "name": "Alicia Other"}]
+TAGS = [{"id": "10", "name": "Outdoor"}, {"id": "11", "name": "Interview"}]
+
+
+def scene(id, title, path, performers=(), tags=(), duration=120.0):
+    return {
+        "id": id, "title": title, "date": "2024-01-01",
+        "files": [{"path": path, "duration": duration}] if path else [],
+        "performers": [p for p in PERFORMERS if p["id"] in performers],
+        "tags": [t for t in TAGS if t["id"] in tags],
+    }
+
+
+class FakeStash:
+    """Answers the panel's GraphQL queries from a few made-up scenes, and checks the
+    API key when one is set."""
+
+    def __init__(self):
+        self.api_key = ""
+        self.scenes = []
+        self.requests = []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                fake.requests.append((self.path, {k.lower(): v for k, v in self.headers.items()}, body))
+                if fake.api_key and self.headers.get("ApiKey") != fake.api_key:
+                    self.send_response(401)
+                    self.end_headers()
+                    return
+                answer = json.dumps({"data": fake.answer(body["query"], body.get("variables") or {})})
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(answer.encode())
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def answer(self, query, variables):
+        if "findPerformers" in query:
+            return {"findPerformers": {"performers": PERFORMERS}}
+        if "findTags" in query:
+            return {"findTags": {"tags": TAGS}}
+        criteria = variables.get("scene_filter") or {}
+        words = (variables.get("filter") or {}).get("q", "").lower()
+        found = []
+        for item in self.scenes:
+            have_p = {p["id"] for p in item["performers"]}
+            have_t = {t["id"] for t in item["tags"]}
+            if not set(criteria.get("performers", {}).get("value", [])) <= have_p:
+                continue
+            if not set(criteria.get("tags", {}).get("value", [])) <= have_t:
+                continue
+            text = (item["title"] + " " + " ".join(f["path"] for f in item["files"])).lower()
+            if words and words not in text:
+                continue
+            found.append(item)
+        limit = (variables.get("filter") or {}).get("per_page", -1)
+        return {"findScenes": {"count": len(found), "scenes": found if limit < 0 else found[:limit]}}
+
+    def close(self):
+        self.server.shutdown()
+
+
+@pytest.fixture
+def stash():
+    fake = FakeStash()
+    yield fake
+    fake.close()
