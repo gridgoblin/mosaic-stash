@@ -7,10 +7,11 @@ import html
 from mosaic.plugins import oshash
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
-from PySide6.QtWidgets import QLabel, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from . import queries
 from .client import StashError
+from .stars import Stars, to_rating100, to_stars
 
 COVER_WIDTH = 320  # pixels, at most
 
@@ -45,16 +46,6 @@ def size_text(size):
     return ""
 
 
-def stars(rating100):
-    """★★★★☆ 4 / 5 (by halves), or "" when not rated."""
-    if not rating100:
-        return ""
-    value = round(rating100 / 20 * 2) / 2
-    full = int(value)
-    text = "★" * full + ("⯪" if value - full else "") + "☆" * (5 - full - (1 if value - full else 0))
-    return f"{text} {value:g} / 5"
-
-
 def links(kind, names):
     """Names as links that add them to the search (kind: performer or tag)."""
     return ", ".join(
@@ -69,9 +60,7 @@ def describe(scene, url=""):
     line = [e(x) for x in (scene.get("date") or "", (scene.get("studio") or {}).get("name") or "") if x]
     if line:
         head.append(" · ".join(line) + "<br>")
-    counts = [stars(scene.get("rating100")), f"played {scene.get('play_count') or 0}×",
-              f"O-count {scene.get('o_counter') or 0}"]  # fmt: skip
-    head.append(" · ".join(c for c in counts if c))
+    head.append(f"played {scene.get('play_count') or 0}× · O-count {scene.get('o_counter') or 0}")
     blocks = ["".join(head)]
     performers = [p["name"] for p in scene.get("performers") or []]
     tags = [t["name"] for t in scene.get("tags") or []]
@@ -123,6 +112,21 @@ class InfoPanel(QWidget):
         self.cover = QLabel()
         self.cover.setAlignment(Qt.AlignCenter)
         self.cover.hide()
+        # Stash's rating, which can be changed here: saved in Stash at once.
+        self.stars = Stars()
+        self.stars.setToolTip(
+            "Stash's rating of this scene, saved in Stash at once. Click a star to give that "
+            "many; click it again for half a star less (5, then 4.5). Right-click: no rating"
+        )
+        self.stars.rated.connect(self.rate)
+        self.rating_label = QLabel()
+        self.rating_label.setWordWrap(True)
+        self.rating_row = QWidget()
+        row = QHBoxLayout(self.rating_row)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(self.stars)
+        row.addWidget(self.rating_label, 1)
+        self.rating_row.hide()
         self.text = QLabel()
         self.text.setWordWrap(True)
         self.text.setTextFormat(Qt.RichText)
@@ -133,6 +137,7 @@ class InfoPanel(QWidget):
         inside = QWidget()
         layout = QVBoxLayout(inside)
         layout.addWidget(self.cover)
+        layout.addWidget(self.rating_row)
         layout.addWidget(self.text)
         layout.addStretch(1)
         scroll = QScrollArea()
@@ -148,6 +153,7 @@ class InfoPanel(QWidget):
     def say(self, text):
         self.scene = None
         self.cover.hide()
+        self.rating_row.hide()
         self.text.setText(html.escape(text))
 
     def refresh(self, force=False):
@@ -167,6 +173,7 @@ class InfoPanel(QWidget):
             return
         self.text.setText("Asking Stash…")
         self.cover.hide()
+        self.rating_row.hide()
         self.stash_panel.run(lambda: find_scene(client, path_map, path),
                              lambda result: self.found(number, client, result))
 
@@ -182,11 +189,45 @@ class InfoPanel(QWidget):
                      "(STASH_PATH_MAP gives Stash's folders).")
             return
         self.scene = result
+        self.show_rating(result.get("rating100"))
+        self.rating_row.show()
         self.text.setText(describe(result, f"{client.base()}/scenes/{result['id']}"))
         screenshot = (result.get("paths") or {}).get("screenshot")
         if screenshot:
             self.stash_panel.run(lambda: client.fetch(screenshot),
                                  lambda data: self.cover_arrived(number, data))
+
+    def show_rating(self, rating100, note=""):
+        value = to_stars(rating100)
+        self.stars.set_value(value)
+        self.rating_label.setText(note or (f"{value:g} / 5" if value else "not rated"))
+
+    def rate(self, value):
+        """Saves the stars clicked in Stash; on failure, shows Stash's rating again."""
+        if self.scene is None:
+            return
+        client, _path_map, problem = self.stash_panel.connection()
+        scene, number = self.scene, self.number
+        if client is None:
+            self.show_rating(scene.get("rating100"), problem)
+            return
+        rating100 = to_rating100(value)
+        self.stars.setEnabled(False)
+        self.rating_label.setText("Saving…")
+        self.stash_panel.run(
+            lambda: client.query(queries.SET_RATING, {"id": scene["id"], "rating100": rating100}),
+            lambda result: self.rated(number, scene, result),
+        )
+
+    def rated(self, number, scene, result):
+        self.stars.setEnabled(True)
+        if number != self.number:
+            return  # another video since: the rating was saved for its own scene all the same
+        if isinstance(result, StashError):
+            self.show_rating(scene.get("rating100"), f"Not saved: {result}")
+            return
+        scene["rating100"] = (result.get("sceneUpdate") or {}).get("rating100")
+        self.show_rating(scene["rating100"])
 
     def cover_arrived(self, number, data):
         if number != self.number or isinstance(data, StashError):

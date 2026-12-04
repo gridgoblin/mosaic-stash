@@ -48,13 +48,14 @@ A path under one of Stash's folders gets this computer's folder instead (the lon
 
 **Stash info:** **View > Stash info**, **Shift+S**, or the ⓘ button at the bottom right shows what Stash knows of the video playing, and follows it from video to video while it shows:
 
-- the cover, title, date and studio; Stash's rating, play count and O-count;
+- the cover, title, date and studio; play count and O-count;
+- **Stash's rating, which you can change:** click a star to give that many, the same star again for half a star less (5, then 4.5), right-click for no rating. It is saved in Stash at once; if Stash refuses, the panel says why and shows Stash's rating again;
 - the performers and tags: click one to search for it in the Stash panel;
 - the description, the file (size, resolution, codec, frame rate, bitrate, length);
 - Stash's own markers of the scene;
 - **Open in Stash**, the scene's page in the browser.
 
-The video is looked up by its oshash first (the same fingerprint Stash computes), so it is found even when Stash sees it under another folder; then by its path, through `STASH_PATH_MAP`. Without a match, the panel says it isn't in Stash. It only reads from Stash, and asks nothing while hidden.
+The video is looked up by its oshash first (the same fingerprint Stash computes), so it is found even when Stash sees it under another folder; then by its path, through `STASH_PATH_MAP`. Without a match, the panel says it isn't in Stash. Apart from the rating, it only reads from Stash; it asks nothing while hidden.
 
 Stash is asked in the background: the videos keep playing while it answers.
 

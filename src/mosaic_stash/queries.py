@@ -48,3 +48,8 @@ query SceneByPath($path: String!) {
     scenes {""" + SCENE_FIELDS + """}
   }
 }"""
+
+SET_RATING = """
+mutation SetRating($id: ID!, $rating100: Int) {
+  sceneUpdate(input: {id: $id, rating100: $rating100}) { id rating100 }
+}"""

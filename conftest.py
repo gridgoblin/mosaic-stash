@@ -35,6 +35,7 @@ class FakeStash:
         self.scenes = []
         self.requests = []
         self.files = {}  # URL path → bytes, for GET (such as a screenshot)
+        self.read_only = False  # True: changes fail, as with a Stash that refuses them
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -48,7 +49,10 @@ class FakeStash:
                     self.send_response(401)
                     self.end_headers()
                     return
-                answer = json.dumps({"data": fake.answer(body["query"], body.get("variables") or {})})
+                try:
+                    answer = json.dumps({"data": fake.answer(body["query"], body.get("variables") or {})})
+                except PermissionError as error:
+                    answer = json.dumps({"data": None, "errors": [{"message": str(error)}]})
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
@@ -74,6 +78,12 @@ class FakeStash:
             return {"findPerformers": {"performers": PERFORMERS}}
         if "findTags" in query:
             return {"findTags": {"tags": TAGS}}
+        if "sceneUpdate" in query:
+            if self.read_only:
+                raise PermissionError("read only")
+            item = next(s for s in self.scenes if s["id"] == variables["id"])
+            item["rating100"] = variables.get("rating100")
+            return {"sceneUpdate": {"id": item["id"], "rating100": item["rating100"]}}
         if "findSceneByHash" in query:
             match = [s for s in self.scenes if s.get("oshash") and s["oshash"] == variables.get("oshash")]
             return {"findSceneByHash": match[0] if match else None}

@@ -7,9 +7,11 @@ from mosaic.plugins import oshash
 from mosaic.testing import press, running_plugin, wait_until
 from PySide6.QtCore import QBuffer, QByteArray, Qt
 from PySide6.QtGui import QColor, QImage
+from PySide6.QtTest import QTest
 
 from conftest import scene
-from mosaic_stash.info import describe, stars
+from mosaic_stash.info import describe
+from mosaic_stash.stars import to_rating100, to_stars
 
 
 def png():
@@ -64,7 +66,8 @@ def test_the_scene_of_the_video_playing_by_its_oshash(plugin, player, stash, vid
     stash.files["/scene/7/screenshot"] = png()
     plugin.info_dock.setVisible(True)
     text = info_text(plugin)
-    assert "A Clip" in text and "Example Studio" in text and "★★★★☆ 4 / 5" in text
+    assert "A Clip" in text and "Example Studio" in text
+    assert plugin.info.stars.value == 4 and plugin.info.rating_label.text() == "4 / 5"
     assert "played 3×" in text and "O-count 1" in text and "Shot on a sunny day." in text
     assert "Alice Example" in text and "Outdoor" in text and "1:15 Outdoor" in text
     assert f"{stash.url}/scenes/7" in text
@@ -102,10 +105,41 @@ def test_shift_s_and_without_stash(plugin, player):
 
 
 def test_describing_a_scene():
-    assert stars(90) == "★★★★⯪ 4.5 / 5" and stars(0) == ""
+    assert to_stars(90) == 4.5 and to_stars(None) == 0 and to_rating100(4.5) == 90 and to_rating100(0) is None
     text = describe({"id": "1", "title": "<b>T</b>", "performers": [{"name": 'A "B"'}],
                      "files": [{"width": 1920, "height": 1080, "video_codec": "h264",
                                 "size": 3 * 1024**3, "bit_rate": 8_400_000, "frame_rate": 29.97}]})  # fmt: skip
     assert "&lt;b&gt;T&lt;/b&gt;" in text and "Untitled" not in text
     assert "1920×1080 · h264 · 29.97 fps · 8.4 Mb/s · 3.0 GB" in text
     assert 'href="performer:A &quot;B&quot;"' in text
+
+
+def click_star(plugin, n, button=Qt.LeftButton):
+    stars = plugin.info.stars
+    QTest.mouseClick(stars, button, Qt.NoModifier, stars.star_rect(n - 1).center().toPoint())
+
+
+def test_the_stars_change_stashs_rating(plugin, stash, video):
+    stash.scenes = [scene("7", "A Clip", "/x.mp4", oshash=oshash(video), rating100=None)]
+    plugin.info_dock.setVisible(True)
+    info_text(plugin)
+    assert plugin.info.stars.value == 0 and plugin.info.rating_label.text() == "not rated"
+    click_star(plugin, 4)
+    wait_until(lambda: stash.scenes[0]["rating100"] == 80, 10, plugin.info.rating_label.text())
+    wait_until(lambda: plugin.info.rating_label.text() == "4 / 5", 5, plugin.info.rating_label.text())
+    click_star(plugin, 4)  # again: half a star less
+    wait_until(lambda: stash.scenes[0]["rating100"] == 70, 10, plugin.info.rating_label.text())
+    wait_until(lambda: plugin.info.stars.isEnabled(), 5, "still saving")
+    click_star(plugin, 2, Qt.RightButton)  # no rating
+    wait_until(lambda: stash.scenes[0]["rating100"] is None, 10, plugin.info.rating_label.text())
+    wait_until(lambda: plugin.info.rating_label.text() == "not rated", 5, plugin.info.rating_label.text())
+
+
+def test_a_refused_rating_shows_stashs_again(plugin, stash, video):
+    stash.scenes = [scene("7", "A Clip", "/x.mp4", oshash=oshash(video), rating100=60)]
+    stash.read_only = True
+    plugin.info_dock.setVisible(True)
+    info_text(plugin)
+    click_star(plugin, 5)
+    wait_until(lambda: plugin.info.rating_label.text().startswith("Not saved"), 10, plugin.info.rating_label.text())
+    assert plugin.info.stars.value == 3 and stash.scenes[0]["rating100"] == 60
