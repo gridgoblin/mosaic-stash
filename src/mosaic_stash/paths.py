@@ -7,7 +7,8 @@ several separated by `;`:
     STASH_PATH_MAP=/data/videos=/mnt/nas/videos;/data/more=/srv/more
 
 A path under a Stash folder gets this computer's folder instead (the longest match wins);
-a path under none of them is used as it is.
+a path under none of them is used as it is. The other way round (stash()) gives Stash's
+path for a file of this computer.
 """
 
 import posixpath
@@ -45,6 +46,17 @@ class PathMap:
                 rest = path[len(prefix):].lstrip("/")
                 return posixpath.join(local, rest) if rest else local
         return stash_path
+
+    def stash(self, local_path):
+        """Stash's path for a path on this computer: local() the other way round."""
+        for stash, local in sorted(self.pairs, key=lambda pair: len(pair[1]), reverse=True):
+            if local_path == local or local_path.startswith(local.rstrip("/") + "/"):
+                rest = local_path[len(local):].lstrip("/")
+                if not rest:
+                    return stash
+                separator = "\\" if "\\" in stash else "/"
+                return stash.rstrip(separator) + separator + rest.replace("/", separator)
+        return local_path
 
 
 def _folder(path):

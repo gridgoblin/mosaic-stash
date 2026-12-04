@@ -23,3 +23,11 @@ def test_empty_or_wrong_values():
     for wrong in ("/data/videos", "=/mnt", "/data="):
         with pytest.raises(ValueError, match="STASH_PATH_MAP"):
             PathMap.parse(wrong)
+
+
+def test_this_computers_paths_become_stashs():
+    paths = PathMap.parse("/data/videos=/mnt/nas/videos; /data/old=/mnt/nas/videos/old")
+    assert paths.stash("/mnt/nas/videos/a/b.mkv") == "/data/videos/a/b.mkv"
+    assert paths.stash("/mnt/nas/videos/old/c.mp4") == "/data/old/c.mp4"  # the longest folder wins
+    assert paths.stash("/mnt/nas/videos2/d.mp4") == "/mnt/nas/videos2/d.mp4"
+    assert PathMap.parse(r"D:\Videos=/mnt/d/Videos").stash("/mnt/d/Videos/Trip/f.mkv") == r"D:\Videos\Trip\f.mkv"

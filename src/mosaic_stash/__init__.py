@@ -1,5 +1,5 @@
 """mosaic-stash: finds Stash's scenes by performers, tags and words, and plays them in
-mosaic. Later, it will also send mosaic's markers to Stash and load Stash's markers
+mosaic; and shows what Stash knows of the video playing (info.py). Later, it will also send mosaic's markers to Stash and load Stash's markers
 (pull.py, push.py, sync.py: not written yet).
 
 It builds on the tagger (context.service("markers")) for the markers; the tagger knows

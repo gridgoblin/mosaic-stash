@@ -1,6 +1,6 @@
 # mosaic-stash
 
-A [mosaic](../mosaic) plugin for [Stash](https://stashapp.cc): find your Stash scenes by performers, tags and words, and play them in mosaic.
+A [mosaic](../mosaic) plugin for [Stash](https://stashapp.cc): find your Stash scenes by performers, tags and words, play them in mosaic, and see what Stash knows of the video playing.
 
 Later it will also send mosaic's markers to Stash, and load Stash's markers into mosaic (through the tagger: `context.service("markers")`). That part isn't written yet.
 
@@ -45,6 +45,16 @@ A path under one of Stash's folders gets this computer's folder instead (the lon
 - **Performers** and **Tags:** type a name (suggestions appear) and press Enter. The scenes must have all the performers and tags chosen. A part of a name is enough when only one name contains it. Double-click a chosen one to remove it.
 - **Words:** words in the scene's title or path, then Enter.
 - **Results:** title, performers, tags and length, up to 1000 scenes. Double-click a scene, or select it and click **Play**, to play it now. **Add to playlist** adds the selected scenes, or all of them when none is selected, to the end of mosaic's playlist. Scenes not on this computer are left out.
+
+**Stash info:** **View > Stash info**, **Shift+S**, or the ⓘ button at the bottom right shows what Stash knows of the video playing, and follows it from video to video while it shows:
+
+- the cover, title, date and studio; Stash's rating, play count and O-count;
+- the performers and tags: click one to search for it in the Stash panel;
+- the description, the file (size, resolution, codec, frame rate, bitrate, length);
+- Stash's own markers of the scene;
+- **Open in Stash**, the scene's page in the browser.
+
+The video is looked up by its oshash first (the same fingerprint Stash computes), so it is found even when Stash sees it under another folder; then by its path, through `STASH_PATH_MAP`. Without a match, the panel says it isn't in Stash. It only reads from Stash, and asks nothing while hidden.
 
 Stash is asked in the background: the videos keep playing while it answers.
 

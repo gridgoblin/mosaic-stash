@@ -14,12 +14,15 @@ PERFORMERS = [{"id": "1", "name": "Alice Example"}, {"id": "2", "name": "Bob Sam
 TAGS = [{"id": "10", "name": "Outdoor"}, {"id": "11", "name": "Interview"}]
 
 
-def scene(id, title, path, performers=(), tags=(), duration=120.0):
+def scene(id, title, path, performers=(), tags=(), duration=120.0, oshash=None, **more):
+    """A scene as Stash answers it (with every field the plugin asks for). oshash: the
+    file's fingerprint, for findSceneByHash."""
     return {
-        "id": id, "title": title, "date": "2024-01-01",
+        "id": id, "title": title, "date": "2024-01-01", "oshash": oshash,
         "files": [{"path": path, "duration": duration}] if path else [],
         "performers": [p for p in PERFORMERS if p["id"] in performers],
         "tags": [t for t in TAGS if t["id"] in tags],
+        **more,
     }
 
 
@@ -31,6 +34,7 @@ class FakeStash:
         self.api_key = ""
         self.scenes = []
         self.requests = []
+        self.files = {}  # URL path → bytes, for GET (such as a screenshot)
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -50,6 +54,17 @@ class FakeStash:
                 self.end_headers()
                 self.wfile.write(answer.encode())
 
+            def do_GET(self):
+                fake.requests.append((self.path, {k.lower(): v for k, v in self.headers.items()}, None))
+                data = fake.files.get(self.path)
+                if (fake.api_key and self.headers.get("ApiKey") != fake.api_key) or data is None:
+                    self.send_response(401 if data is not None else 404)
+                    self.end_headers()
+                    return
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(data)
+
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -59,6 +74,12 @@ class FakeStash:
             return {"findPerformers": {"performers": PERFORMERS}}
         if "findTags" in query:
             return {"findTags": {"tags": TAGS}}
+        if "findSceneByHash" in query:
+            match = [s for s in self.scenes if s.get("oshash") and s["oshash"] == variables.get("oshash")]
+            return {"findSceneByHash": match[0] if match else None}
+        if "SceneByPath" in query:
+            match = [s for s in self.scenes if any(f["path"] == variables["path"] for f in s["files"])]
+            return {"findScenes": {"scenes": match[:1]}}
         criteria = variables.get("scene_filter") or {}
         words = (variables.get("filter") or {}).get("q", "").lower()
         found = []

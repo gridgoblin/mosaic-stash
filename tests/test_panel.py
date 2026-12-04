@@ -22,10 +22,12 @@ def panel(player, stash, tmp_path, video):
     ]
     panel.environ = {"STASH_URL": stash.url, "STASH_PATH_MAP": f"/stash/media={here}"}
     panel.client = None
+    panel.names_loaded = False
     panel.clear()
     yield panel
     panel.environ = {}
     panel.client = None
+    panel.names_loaded = False
     for i in reversed(range(player.playlist.count())):  # the window is shared by the tests
         if player.playlist.item(i).data(Qt.UserRole).startswith(str(here)):
             player.playlist.takeItem(i)

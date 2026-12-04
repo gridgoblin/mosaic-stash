@@ -55,10 +55,12 @@ class StashPanel(QWidget):
         self.context = context
         self.environ = environ
         self.client = None
+        self.names_loaded = False  # the performers' and tags' names asked for
         self.path_map = PathMap()
         self.ids = {"performer": {}, "tag": {}}  # name → Stash id
         self.chosen = []  # [(kind, name)]: the filters, all of which must match
         self.search_number = 0  # only the latest search's answer is shown
+        self.on_filter_added = None  # called when another panel adds a filter (to show this one)
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="stash")
         self.bridge = _Bridge()
 
@@ -172,20 +174,31 @@ class StashPanel(QWidget):
         for widget in (*self.edits.values(), self.words, self.search_button, self.clear_button):
             widget.setEnabled(connected)
 
+    def connection(self):
+        """(client, path map, None), made from the environment values if needed, or
+        (None, None, what is wrong). For the info panel, which needs no names."""
+        if self.client is None:
+            url = self.environ.get("STASH_URL", "").strip()
+            if not url:
+                return None, None, NOT_SET
+            try:
+                self.path_map = PathMap.parse(self.environ.get(PATH_MAP_ENV, ""))
+            except ValueError as error:
+                return None, None, str(error)
+            self.client = StashClient(url, self.environ.get("STASH_API_KEY", "").strip())
+        return self.client, self.path_map, None
+
     def connect_to_stash(self):
-        url = self.environ.get("STASH_URL", "").strip()
-        if not url:
-            self.status.setText(NOT_SET)
+        self.client = None  # the values may have changed
+        self.names_loaded = False
+        client, _path_map, problem = self.connection()
+        if client is None:
+            self.status.setText(problem)
+            self.set_connected(False)
             return
-        try:
-            self.path_map = PathMap.parse(self.environ.get(PATH_MAP_ENV, ""))
-        except ValueError as error:
-            self.status.setText(str(error))
-            return
-        self.client = StashClient(url, self.environ.get("STASH_API_KEY", "").strip())
-        self.status.setText(f"Connecting to {url}…")
+        self.status.setText(f"Connecting to {client.base()}…")
         self.connect_button.setEnabled(False)
-        client = self.client
+        self.names_loaded = True
         self.run(lambda: (search.names(client, "performers"), search.names(client, "tags")),
                  self.connected)
 
@@ -203,6 +216,8 @@ class StashPanel(QWidget):
         self.status.setText(f"Connected: {len(self.ids['performer'])} performers, "
                             f"{len(self.ids['tag'])} tags.")
         self.set_connected(True)
+        if self.chosen:
+            self.search()  # filters added before the names came (from the info panel)
 
     # Filters
 
@@ -231,6 +246,19 @@ class StashPanel(QWidget):
             self.show_filters()
         self.edits[kind].clear()
         self.search()
+
+    def add_filter(self, kind, name):
+        """A performer or tag clicked elsewhere (in the info panel): added to the
+        filters, then searched."""
+        if self.on_filter_added is not None:
+            self.on_filter_added()
+        if (kind, name) not in self.chosen:
+            self.chosen.append((kind, name))
+            self.show_filters()
+        if not self.names_loaded:
+            self.connect_to_stash()  # searches once the names are there
+        elif name in self.ids[kind]:
+            self.search()
 
     def remove_filter(self, item):
         self.chosen.remove(item.data(Qt.UserRole))
