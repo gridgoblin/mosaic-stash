@@ -33,7 +33,7 @@ SCENE_FIELDS = """
   performers { id name }
   tags { id name }
   files { path size width height duration video_codec audio_codec frame_rate bit_rate }
-  scene_markers { seconds end_seconds title primary_tag { name } }
+  scene_markers { id seconds end_seconds title primary_tag { name } tags { name } }
   paths { screenshot }
 """
 
@@ -52,4 +52,31 @@ query SceneByPath($path: String!) {
 SET_RATING = """
 mutation SetRating($id: ID!, $rating100: Int) {
   sceneUpdate(input: {id: $id, rating100: $rating100}) { id rating100 }
+}"""
+
+SCENE_BY_ID = """
+query SceneById($id: ID!) {
+  findScene(id: $id) {""" + SCENE_FIELDS + """}
+}"""
+
+CREATE_TAG = """
+mutation CreateTag($name: String!) {
+  tagCreate(input: {name: $name}) { id name }
+}"""
+
+CREATE_MARKER = """
+mutation CreateMarker($scene_id: ID!, $seconds: Float!, $end_seconds: Float, $primary_tag_id: ID!, $tag_ids: [ID!]) {
+  sceneMarkerCreate(input: {scene_id: $scene_id, title: "", seconds: $seconds, end_seconds: $end_seconds,
+                            primary_tag_id: $primary_tag_id, tag_ids: $tag_ids}) { id }
+}"""
+
+UPDATE_MARKER = """
+mutation UpdateMarker($id: ID!, $seconds: Float, $end_seconds: Float, $primary_tag_id: ID, $tag_ids: [ID!]) {
+  sceneMarkerUpdate(input: {id: $id, seconds: $seconds, end_seconds: $end_seconds,
+                            primary_tag_id: $primary_tag_id, tag_ids: $tag_ids}) { id }
+}"""
+
+DELETE_MARKER = """
+mutation DeleteMarker($id: ID!) {
+  sceneMarkerDestroy(id: $id)
 }"""

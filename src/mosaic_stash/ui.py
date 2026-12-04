@@ -25,6 +25,7 @@ from . import search
 from .client import StashClient, StashError
 from .paths import ENV as PATH_MAP_ENV
 from .paths import PathMap
+from .sync import SyncState
 
 NOT_SET = (
     "Set STASH_URL (such as http://localhost:9999) in File > Configuration > Environment, "
@@ -61,6 +62,8 @@ class StashPanel(QWidget):
         self.chosen = []  # [(kind, name)]: the filters, all of which must match
         self.search_number = 0  # only the latest search's answer is shown
         self.on_filter_added = None  # called when another panel adds a filter (to show this one)
+        self.sync_state = SyncState()  # what was sent to Stash (stash.json)
+        self.sender = None  # the Send all in progress
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="stash")
         self.bridge = _Bridge()
 
@@ -140,6 +143,21 @@ class StashPanel(QWidget):
         actions.addWidget(self.play_button)
         actions.addStretch(1)
 
+        # Every video's tagger markers and rating, to Stash, after a confirmation.
+        self.send_all_button = QPushButton("Send all to Stash…")
+        self.send_all_button.setFocusPolicy(Qt.NoFocus)
+        self.send_all_button.setToolTip(
+            "Sends the tagger's markers and ratings of every video to their Stash scenes: "
+            "creates, updates and deletes the markers mosaic sent, never Stash's own. "
+            "Says everything that will change, and asks, first."
+        )
+        self.send_all_button.clicked.connect(self.send_all)
+        self.send_status = QLabel()
+        self.send_status.setWordWrap(True)
+        send_row = QHBoxLayout()
+        send_row.addWidget(self.send_all_button)
+        send_row.addWidget(self.send_status, 1)
+
         layout = QVBoxLayout(self)
         layout.addLayout(top)
         layout.addLayout(fields)
@@ -148,6 +166,7 @@ class StashPanel(QWidget):
         layout.addWidget(self.results, 1)
         layout.addWidget(self.summary)
         layout.addLayout(actions)
+        layout.addLayout(send_row)
         self.show_filters()
         self.set_connected(False)
         self.status.setText(NOT_SET if not self.environ.get("STASH_URL") else "Not connected yet.")
@@ -218,6 +237,23 @@ class StashPanel(QWidget):
         self.set_connected(True)
         if self.chosen:
             self.search()  # filters added before the names came (from the info panel)
+
+    # Sending to Stash
+
+    def send_all(self):
+        from .sending import Sender
+
+        store = self.context.service("markers")
+        if store is None:
+            self.send_status.setText("The tagger isn't running: there are no markers to send.")
+            return
+        self.send_all_button.setEnabled(False)
+        self.sender = Sender(self, store, self.send_status.setText, self.sent_all)
+        self.sender.send_all()
+
+    def sent_all(self):
+        self.send_all_button.setEnabled(True)
+        self.sender = None
 
     # Filters
 

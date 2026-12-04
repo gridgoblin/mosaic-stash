@@ -60,7 +60,7 @@ def test_the_scene_of_the_video_playing_by_its_oshash(plugin, player, stash, vid
         "7", "A Clip", "/elsewhere/renamed.mp4", performers=["1"], tags=["10"], oshash=oshash(video),
         details="Shot on a sunny day.", rating100=80, play_count=3, o_counter=1,
         studio={"name": "Example Studio"},
-        scene_markers=[{"seconds": 75, "end_seconds": None, "title": "", "primary_tag": {"name": "Outdoor"}}],
+        scene_markers=[{"id": "70", "seconds": 75, "end_seconds": None, "title": "", "primary_tag": {"name": "Outdoor"}}],
         paths={"screenshot": f"{stash.url}/scene/7/screenshot"},
     )]  # fmt: skip
     stash.files["/scene/7/screenshot"] = png()
@@ -143,3 +143,67 @@ def test_a_refused_rating_shows_stashs_again(plugin, stash, video):
     click_star(plugin, 5)
     wait_until(lambda: plugin.info.rating_label.text().startswith("Not saved"), 10, plugin.info.rating_label.text())
     assert plugin.info.stars.value == 3 and stash.scenes[0]["rating100"] == 60
+
+
+@pytest.fixture
+def tagger_store(player):
+    """The tagger's store, emptied before and after: the window is shared by the tests."""
+    store = player.context.service("markers")
+    store.videos.clear()
+    store.save()
+    yield store
+    store.videos.clear()
+    store.save()
+
+
+@pytest.fixture
+def answers(monkeypatch):
+    """The confirmation, answered without a dialog: what it was shown, and the answer."""
+    import mosaic_stash.sending as sending
+
+    shown = []
+    choice = {"overwrite": False, "replace_rating": False}
+
+    def confirm(parent, plans, tags):
+        shown.append(sending.summary(plans, tags)[0])
+        return choice
+
+    monkeypatch.setattr(sending, "confirm", confirm)
+    return shown
+
+
+def test_sending_the_video_playing(plugin, stash, video, tagger_store, answers):
+    stash.scenes = [scene("7", "A Clip", "/x.mp4", oshash=oshash(video))]
+    tagger_store.add(video, {"start": 10.0, "end": 12.0, "tags": ["Outdoor", "kiss"]})
+    tagger_store.set_rating(video, 4)
+    plugin.info_dock.setVisible(True)
+    info_text(plugin)
+    info = plugin.info
+    assert info.send_row.isVisible()
+    assert info.send_status.text() == "1 to send; the rating to send."
+    info.send_button.click()
+    wait_until(lambda: "created" in info.send_status.text(), 10, info.send_status.text())
+    assert "<b>1</b> marker to create" in answers[0] and "kiss" in answers[0]
+    assert "Markers 1 created; tags created in Stash: kiss; 1 rating set." in info.send_status.text()
+    wait_until(lambda: "up to date" in info.send_status.text(), 10, info.send_status.text())
+    assert stash.scenes[0]["rating100"] == 80 and info.stars.value == 4  # shown again from Stash
+    assert len(stash.scenes[0]["scene_markers"]) == 1
+
+
+def test_send_all(plugin, stash, video, tagger_store, answers, tmp_path):
+    stash.scenes = [scene("7", "A Clip", "/x.mp4", oshash=oshash(video))]
+    tagger_store.add(video, {"start": 10.0, "end": None, "tags": ["Outdoor"]})
+    tagger_store.add(plugin.copy, {"start": 2.0, "end": None, "tags": ["day"]})  # a copy: the same scene
+    other = tmp_path / "other.mp4"
+    other.write_bytes(b"not a video, and not in Stash" * 10000)
+    tagger_store.add(str(other), {"start": 1.0, "end": None, "tags": ["Interview"]})
+    panel = plugin.panel
+    panel.send_all()
+    wait_until(lambda: "created" in panel.send_status.text(), 10, panel.send_status.text())
+    assert "2 videos to change in Stash; 1 not in Stash, left out" in answers[0]
+    assert panel.send_status.text() == "Markers 2 created; tags created in Stash: day."
+    assert len(stash.scenes[0]["scene_markers"]) == 2  # one from each file of the scene
+    assert panel.send_all_button.isEnabled()
+    panel.send_all()  # nothing more to send: no question
+    wait_until(lambda: panel.send_status.text().startswith("Stash is up to date"), 10, panel.send_status.text())
+    assert len(answers) == 1

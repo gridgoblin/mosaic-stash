@@ -36,6 +36,8 @@ class FakeStash:
         self.requests = []
         self.files = {}  # URL path → bytes, for GET (such as a screenshot)
         self.read_only = False  # True: changes fail, as with a Stash that refuses them
+        self.tags = [dict(t) for t in TAGS]
+        self.next_id = 1000
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -77,10 +79,28 @@ class FakeStash:
         if "findPerformers" in query:
             return {"findPerformers": {"performers": PERFORMERS}}
         if "findTags" in query:
-            return {"findTags": {"tags": TAGS}}
+            return {"findTags": {"tags": self.tags}}
+        if "mutation" in query and self.read_only:
+            raise PermissionError("read only")
+        if "tagCreate" in query:
+            tag = {"id": self.new_id(), "name": variables["name"]}
+            self.tags.append(tag)
+            return {"tagCreate": tag}
+        if "sceneMarkerCreate" in query:
+            marker = {"id": self.new_id()}
+            self.set_marker(marker, variables)
+            self.scene(variables["scene_id"]).setdefault("scene_markers", []).append(marker)
+            return {"sceneMarkerCreate": {"id": marker["id"]}}
+        if "sceneMarkerUpdate" in query:
+            self.set_marker(self.marker(variables["id"]), variables)
+            return {"sceneMarkerUpdate": {"id": variables["id"]}}
+        if "sceneMarkerDestroy" in query:
+            for item in self.scenes:
+                item["scene_markers"] = [m for m in item.get("scene_markers", []) if m["id"] != variables["id"]]
+            return {"sceneMarkerDestroy": True}
+        if "findScene(" in query:
+            return {"findScene": next((s for s in self.scenes if s["id"] == variables["id"]), None)}
         if "sceneUpdate" in query:
-            if self.read_only:
-                raise PermissionError("read only")
             item = next(s for s in self.scenes if s["id"] == variables["id"])
             item["rating100"] = variables.get("rating100")
             return {"sceneUpdate": {"id": item["id"], "rating100": item["rating100"]}}
@@ -106,6 +126,24 @@ class FakeStash:
             found.append(item)
         limit = (variables.get("filter") or {}).get("per_page", -1)
         return {"findScenes": {"count": len(found), "scenes": found if limit < 0 else found[:limit]}}
+
+    def new_id(self):
+        self.next_id += 1
+        return str(self.next_id)
+
+    def scene(self, scene_id):
+        return next(s for s in self.scenes if s["id"] == scene_id)
+
+    def marker(self, marker_id):
+        return next(m for s in self.scenes for m in s.get("scene_markers", []) if m["id"] == marker_id)
+
+    def tag_name(self, tag_id):
+        return next(t["name"] for t in self.tags if t["id"] == tag_id)
+
+    def set_marker(self, marker, variables):
+        marker.update(title="", seconds=variables["seconds"], end_seconds=variables.get("end_seconds"),
+                      primary_tag={"name": self.tag_name(variables["primary_tag_id"])},
+                      tags=[{"name": self.tag_name(t)} for t in variables.get("tag_ids") or []])
 
     def close(self):
         self.server.shutdown()

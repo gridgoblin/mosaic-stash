@@ -2,7 +2,7 @@
 
 A [mosaic](../mosaic) plugin for [Stash](https://stashapp.cc): find your Stash scenes by performers, tags and words, play them in mosaic, and see what Stash knows of the video playing.
 
-Later it will also send mosaic's markers to Stash, and load Stash's markers into mosaic (through the tagger: `context.service("markers")`). That part isn't written yet.
+It also sends the tagger's markers and ratings to Stash (through the tagger's store: `context.service("markers")`). Loading Stash's markers into the tagger isn't written yet.
 
 ## Install
 
@@ -56,6 +56,20 @@ A path under one of Stash's folders gets this computer's folder instead (the lon
 - **Open in Stash**, the scene's page in the browser.
 
 The video is looked up by its oshash first (the same fingerprint Stash computes), so it is found even when Stash sees it under another folder; then by its path, through `STASH_PATH_MAP`. Without a match, the panel says it isn't in Stash. Apart from the rating, it only reads from Stash; it asks nothing while hidden.
+
+## Sending the tagger's markers to Stash
+
+**Send to Stash…** in the info panel sends the video playing; **Send all to Stash…** in the Stash panel sends every video that has markers or a rating in the tagger. Both first ask Stash what is there, then show everything that will change, and send only after **Send**:
+
+- **Create:** markers not sent yet. The first tag becomes the marker's primary tag, the others its tags; the title stays empty, so Stash shows the primary tag.
+- **Update:** markers changed in the tagger since they were sent.
+- **Delete:** markers deleted in the tagger (in every file of the scene) that mosaic had sent. **Markers made in Stash itself are never touched.**
+- **Tags** that Stash doesn't have yet are created, and listed first.
+- **Rating:** the tagger's rating is sent when Stash has none. When Stash has another one, a box asks whether to replace it (off by default).
+- **Conflicts:** a marker sent before and then changed, or deleted, in Stash is left as Stash has it, unless you choose **Overwrite Stash's changes with the tagger's**.
+- Videos not found in Stash (by oshash, then path) are listed and left out. Failures don't stop the rest: the result says what failed.
+
+The info panel also says how the video's markers stand, such as "2 up to date; 1 to send". What was sent is remembered in `~/.local/share/mosaic/stash.json`, for each Stash address, next to the tagger's `markers.json`, which gets nothing of Stash's. That is how a later send knows what changed on each side.
 
 Stash is asked in the background: the videos keep playing while it answers.
 

@@ -4,31 +4,18 @@ whatever folder Stash sees it in), then by its path (through STASH_PATH_MAP)."""
 
 import html
 
-from mosaic.plugins import oshash
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices, QPixmap
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from . import queries
 from .client import StashError
+from .push import plan_video
+from .scenes import find_scene
+from .sending import Sender
 from .stars import Stars, to_rating100, to_stars
 
 COVER_WIDTH = 320  # pixels, at most
-
-
-def find_scene(client, path_map, path):
-    """The Stash scene of this file (a dict, as SCENE_FIELDS asks), or None."""
-    try:
-        fingerprint = oshash(path)
-    except OSError:
-        fingerprint = None
-    if fingerprint:
-        scene = client.query(queries.SCENE_BY_HASH, {"oshash": fingerprint}).get("findSceneByHash")
-        if scene:
-            return scene
-    found = client.query(queries.SCENE_BY_PATH, {"path": path_map.stash(path)})
-    scenes = (found.get("findScenes") or {}).get("scenes") or []
-    return scenes[0] if scenes else None
 
 
 def clock(seconds):
@@ -127,6 +114,25 @@ class InfoPanel(QWidget):
         row.addWidget(self.stars)
         row.addWidget(self.rating_label, 1)
         self.rating_row.hide()
+        # The tagger's markers and rating of this video, to its scene.
+        self.send_button = QPushButton("Send to Stash…")
+        self.send_button.setFocusPolicy(Qt.NoFocus)
+        self.send_button.setToolTip(
+            "Sends the tagger's markers and rating of this video to its Stash scene: creates, "
+            "updates and deletes the markers mosaic sent, never Stash's own. Says what will "
+            "change, and asks, first."
+        )
+        self.send_button.clicked.connect(self.send)
+        self.send_status = QLabel()
+        self.send_status.setWordWrap(True)
+        self.send_row = QWidget()
+        send_layout = QVBoxLayout(self.send_row)
+        send_layout.setContentsMargins(0, 0, 0, 0)
+        send_layout.addWidget(self.send_button)
+        send_layout.addWidget(self.send_status)
+        self.send_row.hide()
+        self.sender = None
+        self.after_refresh_note = ""  # the last send's result, kept over the refresh after it
         self.text = QLabel()
         self.text.setWordWrap(True)
         self.text.setTextFormat(Qt.RichText)
@@ -138,6 +144,7 @@ class InfoPanel(QWidget):
         layout = QVBoxLayout(inside)
         layout.addWidget(self.cover)
         layout.addWidget(self.rating_row)
+        layout.addWidget(self.send_row)
         layout.addWidget(self.text)
         layout.addStretch(1)
         scroll = QScrollArea()
@@ -154,6 +161,7 @@ class InfoPanel(QWidget):
         self.scene = None
         self.cover.hide()
         self.rating_row.hide()
+        self.send_row.hide()
         self.text.setText(html.escape(text))
 
     def refresh(self, force=False):
@@ -191,11 +199,42 @@ class InfoPanel(QWidget):
         self.scene = result
         self.show_rating(result.get("rating100"))
         self.rating_row.show()
+        self.show_send_status(client, result)
         self.text.setText(describe(result, f"{client.base()}/scenes/{result['id']}"))
         screenshot = (result.get("paths") or {}).get("screenshot")
         if screenshot:
             self.stash_panel.run(lambda: client.fetch(screenshot),
                                  lambda data: self.cover_arrived(number, data))
+
+    def show_send_status(self, client, scene):
+        """How the tagger's markers of this video stand in Stash (without the tagger: no button)."""
+        store = self.context.service("markers")
+        if store is None or self.shown_path is None:
+            self.send_row.hide()
+            return
+        sent = self.stash_panel.sync_state.markers(client.base())
+        ids = {m.get("id") for entry in store.videos.values() for m in entry.get("markers", [])}
+        plan = plan_video(self.shown_path, store.markers(self.shown_path), store.rating(self.shown_path),
+                          scene, sent, ids)  # fmt: skip
+        note, self.after_refresh_note = self.after_refresh_note, ""
+        self.send_status.setText((note + "\n" if note else "") + plan.status())
+        self.send_button.setEnabled(self.sender is None)
+        self.send_row.show()
+
+    def send(self):
+        store = self.context.service("markers")
+        if store is None or self.shown_path is None or self.sender is not None:
+            return
+        self.send_button.setEnabled(False)
+        self.sender = Sender(self.stash_panel, store, self.send_status.setText, self.sent)
+        self.sender.send_video(self.shown_path)
+
+    def sent(self):
+        """After a send: Stash's scene again, as it is now."""
+        self.sender = None
+        self.send_button.setEnabled(True)
+        self.after_refresh_note = self.send_status.text()
+        self.refresh(force=True)
 
     def show_rating(self, rating100, note=""):
         value = to_stars(rating100)
