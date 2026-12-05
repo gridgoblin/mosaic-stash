@@ -2,8 +2,10 @@
 doing it: creating, updating and deleting scene markers, and setting the rating.
 
 Only markers that mosaic sent are ever updated or deleted: Stash's own markers are left
-alone. A marker changed (or deleted) in Stash since it was sent is a conflict, and is
-left as it is unless the user chooses to overwrite Stash's changes."""
+alone, and markers loaded from Stash (origin "stash") are updated but never deleted:
+deleting one in the tagger only stops following it ("dismissed"). A marker changed (or
+deleted) in Stash since it was sent is a conflict, and is left as it is unless the user
+chooses to overwrite Stash's changes."""
 
 from dataclasses import dataclass, field
 
@@ -53,9 +55,12 @@ def describe_values(values):
     return f"{times} {', '.join(values['tags'])}"
 
 
+QUIET = ("settle", "forget", "dismiss")  # only remembered: nothing changes in Stash or the tagger
+
+
 @dataclass
 class Change:
-    kind: str  # create, update, delete, conflict, settle (only remember), forget (only forget)
+    kind: str  # create, update, delete, conflict, settle (only remember), forget, dismiss
     tagger_id: str
     stash_id: str = None
     values: dict = None  # the tagger's, for create and update (and conflicts it would overwrite)
@@ -89,7 +94,7 @@ class Plan:
                 for t in c.values["tags"]]  # fmt: skip
 
     def has_work(self):
-        return bool(self.rating) or any(c.kind not in ("settle", "forget") for c in self.changes)
+        return bool(self.rating) or any(c.kind not in QUIET for c in self.changes)
 
     def status(self):
         """One line on how the tagger's markers stand in Stash."""
@@ -146,7 +151,13 @@ def plan_video(path, markers, stars, scene, sent, tagger_ids=None):
     for tagger_id, entry in sent.items():
         if entry["scene_id"] != scene["id"] or tagger_id in here or tagger_id in (tagger_ids or ()):
             continue
+        if entry.get("dismissed"):
+            continue
         theirs = in_stash.get(entry["stash_id"])
+        if entry.get("origin") == "stash":
+            # Loaded from Stash, deleted in the tagger: Stash keeps it, the tagger stops following it.
+            plan.changes.append(Change("dismiss" if theirs is not None else "forget", tagger_id, entry["stash_id"]))
+            continue
         if theirs is None:
             plan.changes.append(Change("forget", tagger_id))
         elif same(stash_values(theirs), entry["sent"]):
@@ -168,7 +179,7 @@ def plan_all(client, path_map, store_videos, sent, progress=None):
     a copy of the tagger's {path: entry}. progress(done, total) while asking Stash."""
     videos = [(p, e) for p, e in store_videos.items() if e.get("markers") or e.get("rating")]
     tagger_ids = {m.get("id") for _path, entry in videos for m in entry.get("markers", [])}
-    orphan_scenes = sorted({e["scene_id"] for tid, e in sent.items() if tid not in tagger_ids})
+    orphan_scenes = sorted({e["scene_id"] for tid, e in sent.items() if tid not in tagger_ids and not e.get("dismissed")})
     total = len(videos) + len(orphan_scenes)
     plans, seen = [], set()
     for done, (path, entry) in enumerate(videos):
@@ -192,6 +203,12 @@ def plan_all(client, path_map, store_videos, sent, progress=None):
     if progress:
         progress(total, total)
     return plans
+
+
+def sent_origin(state, url, tagger_id):
+    """{"origin": "stash"} for a marker loaded from Stash (kept when it is sent again), else {}."""
+    entry = state.markers(url).get(tagger_id) or {}
+    return {"origin": entry["origin"]} if entry.get("origin") else {}
 
 
 @dataclass
@@ -242,15 +259,21 @@ def apply(client, tags, state, url, plans, overwrite=False, replace_rating=False
                         client.query(queries.UPDATE_MARKER, {"id": change.stash_id, **variables})
                         stash_id = change.stash_id
                         result.updated += 1
+                    origin = sent_origin(state, url, change.tagger_id)
                     state.set(url, change.tagger_id, {"stash_id": stash_id, "scene_id": scene_id,
-                                                      "sent": change.values})  # fmt: skip
+                                                      "sent": change.values, **origin})  # fmt: skip
                 elif kind == "delete":
                     client.query(queries.DELETE_MARKER, {"id": change.stash_id})
                     state.set(url, change.tagger_id, None)
                     result.deleted += 1
                 elif kind == "settle":
+                    origin = sent_origin(state, url, change.tagger_id)
                     state.set(url, change.tagger_id, {"stash_id": change.stash_id, "scene_id": scene_id,
-                                                      "sent": change.values})  # fmt: skip
+                                                      "sent": change.values, **origin})  # fmt: skip
+                elif kind == "dismiss":
+                    entry = state.markers(url).get(change.tagger_id)
+                    if entry is not None:
+                        state.set(url, change.tagger_id, {**entry, "dismissed": True})
                 elif kind == "forget":
                     state.set(url, change.tagger_id, None)
             except StashError as error:

@@ -168,7 +168,12 @@ def answers(monkeypatch):
         shown.append(sending.summary(plans, tags)[0])
         return choice
 
+    def confirm_load(parent, plans, away=0):
+        shown.append(sending.load_summary(plans, away)[0])
+        return choice
+
     monkeypatch.setattr(sending, "confirm", confirm)
+    monkeypatch.setattr(sending, "confirm_load", confirm_load)
     return shown
 
 
@@ -207,3 +212,35 @@ def test_send_all(plugin, stash, video, tagger_store, answers, tmp_path):
     panel.send_all()  # nothing more to send: no question
     wait_until(lambda: panel.send_status.text().startswith("Stash is up to date"), 10, panel.send_status.text())
     assert len(answers) == 1
+
+
+def test_loading_the_video_playing(plugin, player, stash, video, tagger_store, answers):
+    stash.scenes = [scene("7", "A Clip", "/x.mp4", oshash=oshash(video), rating100=80, scene_markers=[
+        {"id": "900", "seconds": 3.0, "end_seconds": None, "title": "", "primary_tag": {"name": "Outdoor"}, "tags": []},
+    ])]  # fmt: skip
+    plugin.info_dock.setVisible(True)
+    info_text(plugin)
+    info = plugin.info
+    assert "From Stash: 1 only in Stash; Stash's rating to load." in info.send_status.text()
+    info.load_button.click()
+    wait_until(lambda: "loaded" in info.send_status.text(), 10, info.send_status.text())
+    assert "<b>1</b> marker to load" in answers[0]
+    assert tagger_store.markers(video)[0]["tags"] == ["Outdoor"] and tagger_store.rating(video) == 4
+    tagger = running_plugin(player, "tagger")
+    wait_until(lambda: tagger.marker_list.count() == 1, 5, "the tagger didn't show it")
+    wait_until(lambda: "up to date" in info.send_status.text(), 10, info.send_status.text())
+
+
+def test_load_all(plugin, stash, tagger_store, answers):
+    stash.scenes = [
+        scene("8", "Here", "/stash/media/clip.mp4", scene_markers=[
+            {"id": "901", "seconds": 1.0, "end_seconds": 2.0, "title": "", "primary_tag": {"name": "day"}, "tags": []}]),
+        scene("9", "Away", "/stash/media/away.mp4", scene_markers=[
+            {"id": "902", "seconds": 1.0, "end_seconds": None, "title": "", "primary_tag": {"name": "x"}, "tags": []}]),
+    ]  # fmt: skip
+    panel = plugin.panel
+    panel.load_all()
+    wait_until(lambda: "loaded" in panel.send_status.text(), 10, panel.send_status.text())
+    assert "1 scene not on this computer, left out" in answers[0]
+    assert [m["tags"] for m in tagger_store.markers(plugin.copy)] == [["day"]]
+    assert panel.load_all_button.isEnabled()

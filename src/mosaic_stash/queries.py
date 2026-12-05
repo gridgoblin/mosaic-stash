@@ -32,7 +32,7 @@ SCENE_FIELDS = """
   studio { name }
   performers { id name }
   tags { id name }
-  files { path size width height duration video_codec audio_codec frame_rate bit_rate }
+  files { path size width height duration video_codec audio_codec frame_rate bit_rate fingerprints { type value } }
   scene_markers { id seconds end_seconds title primary_tag { name } tags { name } }
   paths { screenshot }
 """
@@ -79,4 +79,11 @@ mutation UpdateMarker($id: ID!, $seconds: Float, $end_seconds: Float, $primary_t
 DELETE_MARKER = """
 mutation DeleteMarker($id: ID!) {
   sceneMarkerDestroy(id: $id)
+}"""
+
+SCENES_WITH_MARKERS = """
+query ScenesWithMarkers {
+  findScenes(scene_filter: {has_markers: "true"}, filter: {per_page: -1}) {
+    scenes {""" + SCENE_FIELDS + """}
+  }
 }"""

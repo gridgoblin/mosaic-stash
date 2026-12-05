@@ -2,7 +2,7 @@
 
 A [mosaic](../mosaic) plugin for [Stash](https://stashapp.cc): find your Stash scenes by performers, tags and words, play them in mosaic, and see what Stash knows of the video playing.
 
-It also sends the tagger's markers and ratings to Stash (through the tagger's store: `context.service("markers")`). Loading Stash's markers into the tagger isn't written yet.
+It also sends the tagger's markers and ratings to Stash, and loads Stash's into the tagger (through the tagger's store: `context.service("markers")`).
 
 ## Install
 
@@ -63,13 +63,25 @@ The video is looked up by its oshash first (the same fingerprint Stash computes)
 
 - **Create:** markers not sent yet. The first tag becomes the marker's primary tag, the others its tags; the title stays empty, so Stash shows the primary tag.
 - **Update:** markers changed in the tagger since they were sent.
-- **Delete:** markers deleted in the tagger (in every file of the scene) that mosaic had sent. **Markers made in Stash itself are never touched.**
+- **Delete:** markers deleted in the tagger (in every file of the scene) that mosaic had sent. **Markers made in Stash itself are never deleted** (those loaded into the tagger can be updated: see below).
 - **Tags** that Stash doesn't have yet are created, and listed first.
 - **Rating:** the tagger's rating is sent when Stash has none. When Stash has another one, a box asks whether to replace it (off by default).
 - **Conflicts:** a marker sent before and then changed, or deleted, in Stash is left as Stash has it, unless you choose **Overwrite Stash's changes with the tagger's**.
 - Videos not found in Stash (by oshash, then path) are listed and left out. Failures don't stop the rest: the result says what failed.
 
 The info panel also says how the video's markers stand, such as "2 up to date; 1 to send". What was sent is remembered in `~/.local/share/mosaic/stash.json`, for each Stash address, next to the tagger's `markers.json`, which gets nothing of Stash's. That is how a later send knows what changed on each side.
+
+## Loading Stash's markers into the tagger
+
+**Load from Stash…** in the info panel loads the video playing; **Load all from Stash…** in the Stash panel loads every Stash scene that has markers and whose file is on this computer. As with sending, everything that will change is listed first:
+
+- **Load:** Stash markers the tagger doesn't have. A tagger marker with the same times and tags is linked to it instead of doubled.
+- **Update:** markers changed in Stash since they were last sent or loaded, when the tagger didn't change them.
+- **Remove:** markers deleted in Stash.
+- **Conflicts:** changed on both sides. The tagger's version stays, unless you choose **Take Stash's version**.
+- **Rating:** Stash's rating is loaded when the tagger has none; when both differ, a box asks.
+
+Loaded markers stay linked to Stash's: a change in the tagger can be sent back, and a change in Stash loaded again. Deleting a loaded marker in the tagger never deletes it in Stash: the tagger only stops following it, and it isn't loaded again. Markers made in Stash are never deleted by mosaic.
 
 Stash is asked in the background: the videos keep playing while it answers.
 

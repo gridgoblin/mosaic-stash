@@ -10,9 +10,10 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QVB
 
 from . import queries
 from .client import StashError
+from .pull import plan_load
 from .push import plan_video
 from .scenes import find_scene
-from .sending import Sender
+from .sending import Loader, Sender
 from .stars import Stars, to_rating100, to_stars
 
 COVER_WIDTH = 320  # pixels, at most
@@ -123,12 +124,22 @@ class InfoPanel(QWidget):
             "change, and asks, first."
         )
         self.send_button.clicked.connect(self.send)
+        self.load_button = QPushButton("Load from Stash…")
+        self.load_button.setFocusPolicy(Qt.NoFocus)
+        self.load_button.setToolTip(
+            "Loads this scene's Stash markers and rating into the tagger: imports the markers it "
+            "doesn't have, and takes the changes made in Stash. Says what will change, and asks, first."
+        )
+        self.load_button.clicked.connect(self.load)
         self.send_status = QLabel()
         self.send_status.setWordWrap(True)
         self.send_row = QWidget()
         send_layout = QVBoxLayout(self.send_row)
         send_layout.setContentsMargins(0, 0, 0, 0)
-        send_layout.addWidget(self.send_button)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.send_button)
+        buttons.addWidget(self.load_button)
+        send_layout.addLayout(buttons)
         send_layout.addWidget(self.send_status)
         self.send_row.hide()
         self.sender = None
@@ -216,9 +227,13 @@ class InfoPanel(QWidget):
         ids = {m.get("id") for entry in store.videos.values() for m in entry.get("markers", [])}
         plan = plan_video(self.shown_path, store.markers(self.shown_path), store.rating(self.shown_path),
                           scene, sent, ids)  # fmt: skip
+        loading = plan_load(self.shown_path, store.markers(self.shown_path), store.rating(self.shown_path),
+                            scene, sent, ids)  # fmt: skip
         note, self.after_refresh_note = self.after_refresh_note, ""
-        self.send_status.setText((note + "\n" if note else "") + plan.status())
+        lines = [note, plan.status(), loading.status()]
+        self.send_status.setText("\n".join(line for line in lines if line))
         self.send_button.setEnabled(self.sender is None)
+        self.load_button.setEnabled(self.sender is None)
         self.send_row.show()
 
     def send(self):
@@ -226,13 +241,24 @@ class InfoPanel(QWidget):
         if store is None or self.shown_path is None or self.sender is not None:
             return
         self.send_button.setEnabled(False)
+        self.load_button.setEnabled(False)
         self.sender = Sender(self.stash_panel, store, self.send_status.setText, self.sent)
         self.sender.send_video(self.shown_path)
+
+    def load(self):
+        store = self.context.service("markers")
+        if store is None or self.shown_path is None or self.sender is not None:
+            return
+        self.send_button.setEnabled(False)
+        self.load_button.setEnabled(False)
+        self.sender = Loader(self.stash_panel, store, self.send_status.setText, self.sent)
+        self.sender.load_video(self.shown_path)
 
     def sent(self):
         """After a send: Stash's scene again, as it is now."""
         self.sender = None
         self.send_button.setEnabled(True)
+        self.load_button.setEnabled(True)
         self.after_refresh_note = self.send_status.text()
         self.refresh(force=True)
 

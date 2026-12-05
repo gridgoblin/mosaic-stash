@@ -110,6 +110,8 @@ class FakeStash:
         if "SceneByPath" in query:
             match = [s for s in self.scenes if any(f["path"] == variables["path"] for f in s["files"])]
             return {"findScenes": {"scenes": match[:1]}}
+        if "has_markers" in query:
+            return {"findScenes": {"scenes": [s for s in self.scenes if s.get("scene_markers")]}}
         criteria = variables.get("scene_filter") or {}
         words = (variables.get("filter") or {}).get("q", "").lower()
         found = []

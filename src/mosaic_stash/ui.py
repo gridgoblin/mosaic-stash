@@ -152,10 +152,18 @@ class StashPanel(QWidget):
             "Says everything that will change, and asks, first."
         )
         self.send_all_button.clicked.connect(self.send_all)
+        self.load_all_button = QPushButton("Load all from Stash…")
+        self.load_all_button.setFocusPolicy(Qt.NoFocus)
+        self.load_all_button.setToolTip(
+            "Loads the markers and ratings of every Stash scene with markers whose file is on this "
+            "computer into the tagger. Says everything that will change, and asks, first."
+        )
+        self.load_all_button.clicked.connect(self.load_all)
         self.send_status = QLabel()
         self.send_status.setWordWrap(True)
         send_row = QHBoxLayout()
         send_row.addWidget(self.send_all_button)
+        send_row.addWidget(self.load_all_button)
         send_row.addWidget(self.send_status, 1)
 
         layout = QVBoxLayout(self)
@@ -247,12 +255,27 @@ class StashPanel(QWidget):
         if store is None:
             self.send_status.setText("The tagger isn't running: there are no markers to send.")
             return
-        self.send_all_button.setEnabled(False)
+        self.busy(True)
         self.sender = Sender(self, store, self.send_status.setText, self.sent_all)
         self.sender.send_all()
 
+    def load_all(self):
+        from .sending import Loader
+
+        store = self.context.service("markers")
+        if store is None:
+            self.send_status.setText("The tagger isn't running: there is nowhere to load markers to.")
+            return
+        self.busy(True)
+        self.sender = Loader(self, store, self.send_status.setText, self.sent_all)
+        self.sender.load_all()
+
+    def busy(self, busy):
+        self.send_all_button.setEnabled(not busy)
+        self.load_all_button.setEnabled(not busy)
+
     def sent_all(self):
-        self.send_all_button.setEnabled(True)
+        self.busy(False)
         self.sender = None
 
     # Filters

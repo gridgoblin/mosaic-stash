@@ -3,6 +3,7 @@ everything that will change, then the sending in the background. For the video p
 (the info panel's button) or for every video (the Stash panel's "Send all")."""
 
 import html
+import os
 
 from PySide6.QtWidgets import (
     QButtonGroup,
@@ -15,7 +16,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from . import push
+from . import pull, push
 from .tags import TagMap
 
 
@@ -53,7 +54,7 @@ def summary(plans, tags):
         if not plan.has_work():
             continue
         title = plan.scene.get("title") or plan.path or f"Scene {plan.scene['id']}"
-        rows = [f"  {c.kind}: {c.text()}" for c in plan.changes if c.kind not in ("settle", "forget")]
+        rows = [f"  {c.kind}: {c.text()}" for c in plan.changes if c.kind not in push.QUIET]
         if plan.rating == "set":
             rows.append(f"  rating: {plan.tagger_stars:g} / 5")
         elif plan.rating == "ask":
@@ -68,44 +69,13 @@ def confirm(parent, plans, tags):
     text, details = summary(plans, tags)
     conflicts = sum(p.count("conflict") for p in plans)
     asks = [p for p in plans if p.rating == "ask"]
-    dialog = QDialog(parent)
-    dialog.setWindowTitle("Send to Stash")
-    layout = QVBoxLayout(dialog)
-    label = QLabel(text)
-    label.setWordWrap(True)
-    layout.addWidget(label)
-    if details:
-        shown = QTextEdit()
-        shown.setReadOnly(True)
-        shown.setPlainText(details)
-        shown.setMinimumSize(480, 200)
-        layout.addWidget(shown)
-    overwrite = QButtonGroup(dialog)
-    replace = QRadioButton("Overwrite Stash's changes with the tagger's")
-    if conflicts:
-        layout.addWidget(QLabel("The conflicts (markers changed or deleted in Stash since sent):"))
-        leave = QRadioButton("Leave them as they are in Stash, for now")
-        leave.setChecked(True)
-        for button in (leave, replace):
-            overwrite.addButton(button)
-            layout.addWidget(button)
-    replace_rating = QCheckBox(
-        (f"Replace Stash's rating with the tagger's ({asks[0].tagger_stars:g} instead of {asks[0].stash_stars:g})"
-         if len(asks) == 1 else f"Replace Stash's rating with the tagger's in {len(asks)} videos where they differ")
-    )
-    if asks:
-        layout.addWidget(replace_rating)
-    buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-    buttons.button(QDialogButtonBox.Ok).setText("Send")
-    buttons.accepted.connect(dialog.accept)
-    buttons.rejected.connect(dialog.reject)
-    layout.addWidget(buttons)
-    if dialog.exec() != QDialog.Accepted:
-        return None
-    return {
-        "overwrite": bool(conflicts) and replace.isChecked(),
-        "replace_rating": bool(asks) and replace_rating.isChecked(),
-    }
+    return ask(parent, "Send to Stash", text, details, "Send",
+               conflicts and ("The conflicts (markers changed or deleted in Stash since sent):",
+                              "Leave them as they are in Stash, for now",
+                              "Overwrite Stash's changes with the tagger's"),
+               asks and ((f"Replace Stash's rating with the tagger's ({asks[0].tagger_stars:g} instead of "
+                          f"{asks[0].stash_stars:g})") if len(asks) == 1 else
+                         f"Replace Stash's rating with the tagger's in {len(asks)} videos where they differ"))  # fmt: skip
 
 
 class Sender:
@@ -185,4 +155,141 @@ class Sender:
     def finished(self, result):
         self.report(result if isinstance(result, str) else str(result) if isinstance(result, Exception)
                     else result.text())
+        self.done()
+
+
+# Loading from Stash
+
+
+def load_summary(plans, away=0):
+    """(the summary as rich text, the details as plain text) of what loading does."""
+    counts = {kind: sum(p.count(kind) for p in plans) for kind in ("import", "update", "remove", "conflict")}
+    working = [p for p in plans if p.has_work()]
+    lines = []
+    if counts["import"]:
+        lines.append(f"<b>{counts['import']}</b> marker{'s' if counts['import'] != 1 else ''} to load "
+                     "(only in Stash)")
+    if counts["update"]:
+        lines.append(f"<b>{counts['update']}</b> to update in the tagger (changed in Stash)")
+    if counts["remove"]:
+        lines.append(f"<b>{counts['remove']}</b> to remove from the tagger (deleted in Stash)")
+    sets = sum(1 for p in plans if p.rating == "set")
+    if sets:
+        lines.append(f"{sets} rating{'s' if sets != 1 else ''} to load (the tagger has none)")
+    if counts["conflict"]:
+        lines.append(f"<b>{counts['conflict']}</b> conflict{'s' if counts['conflict'] != 1 else ''}: "
+                     "changed in the tagger too")
+    if len(plans) > 1 or away:
+        lines.append(f"{len(working)} video{'s' if len(working) != 1 else ''} to change in the tagger"
+                     + (f"; {away} scene{'s' if away != 1 else ''} not on this computer, left out" if away else ""))
+    details = []
+    for plan in working:
+        rows = [f"  {c.kind}: {c.text()}" for c in plan.changes if c.kind not in push.QUIET]
+        if plan.rating == "set":
+            rows.append(f"  rating: {plan.stash_stars:g} / 5")
+        elif plan.rating == "ask":
+            rows.append(f"  rating: {plan.stash_stars:g} in Stash, {plan.tagger_stars:g} here")
+        details.append(plan.path + "\n" + "\n".join(rows))
+    return "<br>".join(lines) or "Nothing to load: the tagger is up to date.", "\n\n".join(details)
+
+
+def confirm_load(parent, plans, away=0):
+    """Asks before loading. Returns {"overwrite": bool, "replace_rating": bool}, or None."""
+    text, details = load_summary(plans, away)
+    conflicts = sum(p.count("conflict") for p in plans)
+    asks = [p for p in plans if p.rating == "ask"]
+    return ask(parent, "Load from Stash", text, details, "Load",
+               conflicts and ("The conflicts (markers changed in the tagger too):",
+                              "Keep the tagger's version, for now", "Take Stash's version"),
+               asks and ((f"Replace the tagger's rating with Stash's ({asks[0].stash_stars:g} instead of "
+                          f"{asks[0].tagger_stars:g})") if len(asks) == 1 else
+                         f"Replace the tagger's rating with Stash's in {len(asks)} videos where they differ"))  # fmt: skip
+
+
+def ask(parent, title, text, details, verb, conflicts, rating):
+    """The confirmation: the summary, the details, a choice for the conflicts (title,
+    keep, overwrite) and a box for the ratings, when there are some."""
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(title)
+    layout = QVBoxLayout(dialog)
+    label = QLabel(text)
+    label.setWordWrap(True)
+    layout.addWidget(label)
+    if details:
+        shown = QTextEdit()
+        shown.setReadOnly(True)
+        shown.setPlainText(details)
+        shown.setMinimumSize(480, 200)
+        layout.addWidget(shown)
+    group = QButtonGroup(dialog)
+    overwrite = QRadioButton()
+    if conflicts:
+        heading, keep_text, overwrite_text = conflicts
+        layout.addWidget(QLabel(heading))
+        keep = QRadioButton(keep_text)
+        keep.setChecked(True)
+        overwrite.setText(overwrite_text)
+        for button in (keep, overwrite):
+            group.addButton(button)
+            layout.addWidget(button)
+    replace = QCheckBox(rating or "")
+    if rating:
+        layout.addWidget(replace)
+    buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    buttons.button(QDialogButtonBox.Ok).setText(verb)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    if dialog.exec() != QDialog.Accepted:
+        return None
+    return {"overwrite": bool(conflicts) and overwrite.isChecked(), "replace_rating": bool(rating) and replace.isChecked()}
+
+
+class Loader(Sender):
+    """Runs a load from Stash: asks Stash in the background, confirms, then changes the
+    tagger's store in the window's thread."""
+
+    def load_video(self, path):
+        entry = self.copy_entry(path)
+        ids = {m.get("id") for e in self.store.videos.values() for m in e.get("markers", [])}
+
+        def plans(client, path_map, sent):
+            scene = push.find_scene(client, path_map, path, entry.get("oshash"))
+            return [pull.plan_load(path, entry["markers"], entry["rating"], scene, sent, ids)], 0
+
+        self.begin(plans)
+
+    def load_all(self):
+        videos = {path: self.copy_entry(path) for path in list(self.store.videos)}
+        self.begin(lambda client, path_map, sent: pull.plan_load_all(
+            client, path_map, videos, sent, os.path.isfile, self.progress("Asking Stash")))
+
+    def begin(self, make_plans):
+        client, path_map, problem = self.panel.connection()
+        if client is None:
+            self.report(problem)
+            self.done()
+            return
+        state, url = self.panel.sync_state, client.base()
+        sent = state.markers(url)
+        self.report("Asking Stash…")
+        self.panel.run(lambda: make_plans(client, path_map, sent), lambda result: self.loaded(state, url, result))
+
+    def loaded(self, state, url, result):
+        if isinstance(result, Exception):
+            self.report(str(result))
+            self.done()
+            return
+        plans, away = result
+        plans = [p for p in plans if p.scene is not None]
+        if not any(p.has_work() for p in plans):
+            pull.apply_load(self.store, state, url, plans)  # only remembering, if anything
+            self.report("The tagger is up to date with Stash" + (f"; {away} scenes not on this computer." if away else "."))
+            self.done()
+            return
+        choice = confirm_load(self.panel.window(), plans, away)
+        if choice is None:
+            self.report("Nothing loaded.")
+        else:
+            self.report(pull.apply_load(self.store, state, url, plans, **choice).text())
         self.done()
