@@ -5,6 +5,7 @@ everything that will change, then the sending in the background. For the video p
 import html
 import os
 
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -21,7 +22,8 @@ from .tags import TagMap
 
 
 def summary(plans, tags):
-    """(the summary as rich text, the details as plain text) of what sending these plans does."""
+    """(the summary as rich text, the details) of what sending these plans does. The
+    details: [(a video, [(a change, whether it deletes)])]."""
     working = [p for p in plans if p.scene is not None and p.has_work()]
     missing = [p for p in plans if p.scene is None]
     counts = {kind: sum(p.count(kind) for p in plans) for kind in ("create", "update", "delete", "conflict")}
@@ -32,7 +34,7 @@ def summary(plans, tags):
     if counts["update"]:
         lines.append(f"<b>{counts['update']}</b> to update (changed in the tagger)")
     if counts["delete"]:
-        lines.append(f"<b>{counts['delete']}</b> to delete (deleted in the tagger)")
+        lines.append(red(f"<b>{counts['delete']}</b> to delete in Stash"))
     if new_tags:
         lines.append(f"{len(new_tags)} tag{'s' if len(new_tags) != 1 else ''} to create in Stash: "
                      + html.escape(", ".join(new_tags)))
@@ -49,18 +51,18 @@ def summary(plans, tags):
     details = []
     for plan in plans:
         if plan.scene is None:
-            details.append(f"{plan.path}\n  not in Stash (neither its oshash nor its path)")
+            details.append((plan.path, [("not in Stash (neither its oshash nor its path)", False)]))
             continue
         if not plan.has_work():
             continue
         title = plan.scene.get("title") or plan.path or f"Scene {plan.scene['id']}"
-        rows = [f"  {c.kind}: {c.text()}" for c in plan.changes if c.kind not in push.QUIET]
+        rows = [(f"{c.kind}: {c.text()}", c.kind == "delete") for c in plan.changes if c.kind not in push.QUIET]
         if plan.rating == "set":
-            rows.append(f"  rating: {plan.tagger_stars:g} / 5")
+            rows.append((f"rating: {plan.tagger_stars:g} / 5", False))
         elif plan.rating == "ask":
-            rows.append(f"  rating: {plan.tagger_stars:g} here, {plan.stash_stars:g} in Stash")
-        details.append(title + "\n" + "\n".join(rows))
-    return text, "\n\n".join(details)
+            rows.append((f"rating: {plan.tagger_stars:g} here, {plan.stash_stars:g} in Stash", False))
+        details.append((title, rows))
+    return text, details
 
 
 def confirm(parent, plans, tags):
@@ -163,7 +165,7 @@ class Sender:
 
 
 def load_summary(plans, away=0):
-    """(the summary as rich text, the details as plain text) of what loading does."""
+    """(the summary as rich text, the details, as summary() gives them) of what loading does."""
     counts = {kind: sum(p.count(kind) for p in plans) for kind in ("import", "update", "remove", "conflict")}
     working = [p for p in plans if p.has_work()]
     lines = []
@@ -173,7 +175,7 @@ def load_summary(plans, away=0):
     if counts["update"]:
         lines.append(f"<b>{counts['update']}</b> to update in the tagger (changed in Stash)")
     if counts["remove"]:
-        lines.append(f"<b>{counts['remove']}</b> to remove from the tagger (deleted in Stash)")
+        lines.append(red(f"<b>{counts['remove']}</b> to remove from the tagger (deleted in Stash)"))
     sets = sum(1 for p in plans if p.rating == "set")
     if sets:
         lines.append(f"{sets} rating{'s' if sets != 1 else ''} to load (the tagger has none)")
@@ -185,13 +187,13 @@ def load_summary(plans, away=0):
                      + (f"; {away} scene{'s' if away != 1 else ''} not on this computer, left out" if away else ""))
     details = []
     for plan in working:
-        rows = [f"  {c.kind}: {c.text()}" for c in plan.changes if c.kind not in push.QUIET]
+        rows = [(f"{c.kind}: {c.text()}", c.kind == "remove") for c in plan.changes if c.kind not in push.QUIET]
         if plan.rating == "set":
-            rows.append(f"  rating: {plan.stash_stars:g} / 5")
+            rows.append((f"rating: {plan.stash_stars:g} / 5", False))
         elif plan.rating == "ask":
-            rows.append(f"  rating: {plan.stash_stars:g} in Stash, {plan.tagger_stars:g} here")
-        details.append(plan.path + "\n" + "\n".join(rows))
-    return "<br>".join(lines) or "Nothing to load: the tagger is up to date.", "\n\n".join(details)
+            rows.append((f"rating: {plan.stash_stars:g} in Stash, {plan.tagger_stars:g} here", False))
+        details.append((plan.path, rows))
+    return "<br>".join(lines) or "Nothing to load: the tagger is up to date.", details
 
 
 def confirm_load(parent, plans, away=0):
@@ -207,19 +209,49 @@ def confirm_load(parent, plans, away=0):
                          f"Replace the tagger's rating with Stash's in {len(asks)} videos where they differ"))  # fmt: skip
 
 
+DELETION = QColor(255, 0, 0)  # deletions are shown on a light red background, as in the info panel
+DELETION_MIX = 0.18
+
+
+def deletion_color(base):
+    """Light red over base (rich text has no transparency): the info panel's red rows."""
+    mix = DELETION_MIX
+    return QColor.fromRgbF(*((1 - mix) * b + mix * r for b, r in
+                             zip(base.getRgbF()[:3], DELETION.getRgbF()[:3], strict=True)))  # fmt: skip
+
+
+def red(html_text):
+    """A summary line about deletions, marked for ask() to colour."""
+    return f'<span class="deletion">{html_text}</span>'
+
+
+def details_html(details, base):
+    background = deletion_color(base).name()
+    parts = []
+    for title, rows in details:
+        cells = "".join(
+            f'<tr><td style="padding: 1px 6px 1px 18px"{f" bgcolor={background}" if deleting else ""}>'
+            f"{html.escape(text)}</td></tr>"
+            for text, deleting in rows
+        )
+        parts.append(f"<p><b>{html.escape(title)}</b></p><table width=100% cellspacing=0>{cells}</table>")
+    return "".join(parts)
+
+
 def ask(parent, title, text, details, verb, conflicts, rating):
     """The confirmation: the summary, the details, a choice for the conflicts (title,
     keep, overwrite) and a box for the ratings, when there are some."""
     dialog = QDialog(parent)
     dialog.setWindowTitle(title)
     layout = QVBoxLayout(dialog)
-    label = QLabel(text)
+    background = deletion_color(dialog.palette().color(QPalette.Window)).name()
+    label = QLabel(text.replace('<span class="deletion">', f'<span style="background-color: {background}">'))
     label.setWordWrap(True)
     layout.addWidget(label)
     if details:
         shown = QTextEdit()
         shown.setReadOnly(True)
-        shown.setPlainText(details)
+        shown.setHtml(details_html(details, shown.palette().color(QPalette.Base)))
         shown.setMinimumSize(480, 200)
         layout.addWidget(shown)
     group = QButtonGroup(dialog)
