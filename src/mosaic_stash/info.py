@@ -4,9 +4,19 @@ whatever folder Stash sees it in), then by its path (through STASH_PATH_MAP)."""
 
 import html
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QPixmap
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QPixmap
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from . import queries
 from .client import StashError
@@ -17,6 +27,17 @@ from .sending import Loader, Sender
 from .stars import Stars, to_rating100, to_stars
 
 COVER_WIDTH = 320  # pixels, at most
+DOOMED = QColor(255, 0, 0, 45)  # the background of Stash markers the next send deletes
+
+
+def marker_text(stash_marker):
+    span = clock(stash_marker.get("seconds"))
+    if stash_marker.get("end_seconds") is not None:
+        span += f"–{clock(stash_marker['end_seconds'])}"
+    tags = [(stash_marker.get("primary_tag") or {}).get("name") or ""]
+    tags += [t["name"] for t in stash_marker.get("tags") or [] if t["name"] != tags[0]]
+    title = stash_marker.get("title") or ""
+    return f"{span}  {', '.join(t for t in tags if t)}" + (f"  “{title}”" if title else "")
 
 
 def clock(seconds):
@@ -70,16 +91,6 @@ def describe(scene, url=""):
             clock(f.get("duration")) if f.get("duration") else "",
         ]
         blocks.append("<b>File:</b> " + e(" · ".join(x for x in file_line if x)))
-    markers = scene.get("scene_markers") or []
-    if markers:
-        rows = []
-        for m in sorted(markers, key=lambda m: m.get("seconds") or 0):
-            span = clock(m.get("seconds"))
-            if m.get("end_seconds") is not None:
-                span += f"–{clock(m['end_seconds'])}"
-            name = m.get("title") or (m.get("primary_tag") or {}).get("name") or ""
-            rows.append(f"{span} {e(name)}")
-        blocks.append(f"<b>Stash's markers ({len(markers)}):</b><br>" + "<br>".join(rows))
     if url:
         blocks.append(f'<a href="open:{e(url, quote=True)}">Open in Stash</a>')
     return "<br><br>".join(blocks)
@@ -144,6 +155,27 @@ class InfoPanel(QWidget):
         self.send_row.hide()
         self.sender = None
         self.after_refresh_note = ""  # the last send's result, kept over the refresh after it
+        # Stash's markers of the scene; the red ones go at the next send.
+        self.markers_title = QLabel()
+        self.marker_list = QListWidget()
+        self.marker_list.setFocusPolicy(Qt.NoFocus)
+        self.marker_list.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.marker_list.setToolTip(
+            "Stash's markers of this scene. Red: deleted at the next Send to Stash "
+            "(deleted in the tagger, or here)"
+        )
+        self.marker_list.itemSelectionChanged.connect(self.show_delete_button)
+        self.delete_button = QPushButton("Delete in Stash")
+        self.delete_button.setFocusPolicy(Qt.NoFocus)
+        self.delete_button.clicked.connect(self.toggle_delete)
+        self.markers_box = QWidget()
+        markers_layout = QVBoxLayout(self.markers_box)
+        markers_layout.setContentsMargins(0, 0, 0, 0)
+        markers_layout.addWidget(self.markers_title)
+        markers_layout.addWidget(self.marker_list)
+        markers_layout.addWidget(self.delete_button)
+        self.markers_box.hide()
+        self.listening = False  # to the tagger's store, for the red rows
         self.text = QLabel()
         self.text.setWordWrap(True)
         self.text.setTextFormat(Qt.RichText)
@@ -157,12 +189,13 @@ class InfoPanel(QWidget):
         layout.addWidget(self.rating_row)
         layout.addWidget(self.send_row)
         layout.addWidget(self.text)
+        layout.addWidget(self.markers_box)
         layout.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFocusPolicy(Qt.NoFocus)
         scroll.setWidget(inside)
-        self.setMinimumWidth(260)
+        self.setMinimumWidth(300)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(scroll)
@@ -173,6 +206,7 @@ class InfoPanel(QWidget):
         self.cover.hide()
         self.rating_row.hide()
         self.send_row.hide()
+        self.markers_box.hide()
         self.text.setText(html.escape(text))
 
     def refresh(self, force=False):
@@ -193,6 +227,7 @@ class InfoPanel(QWidget):
         self.text.setText("Asking Stash…")
         self.cover.hide()
         self.rating_row.hide()
+        self.markers_box.hide()
         self.stash_panel.run(lambda: find_scene(client, path_map, path),
                              lambda result: self.found(number, client, result))
 
@@ -208,9 +243,11 @@ class InfoPanel(QWidget):
                      "(STASH_PATH_MAP gives Stash's folders).")
             return
         self.scene = result
+        self.url = client.base()
         self.show_rating(result.get("rating100"))
         self.rating_row.show()
         self.show_send_status(client, result)
+        self.show_markers()
         self.text.setText(describe(result, f"{client.base()}/scenes/{result['id']}"))
         screenshot = (result.get("paths") or {}).get("screenshot")
         if screenshot:
@@ -223,18 +260,119 @@ class InfoPanel(QWidget):
         if store is None or self.shown_path is None:
             self.send_row.hide()
             return
-        sent = self.stash_panel.sync_state.markers(client.base())
+        state = self.stash_panel.sync_state
+        sent, doomed = state.markers(client.base()), state.doomed(client.base())
         ids = {m.get("id") for entry in store.videos.values() for m in entry.get("markers", [])}
         plan = plan_video(self.shown_path, store.markers(self.shown_path), store.rating(self.shown_path),
-                          scene, sent, ids)  # fmt: skip
+                          scene, sent, ids, doomed)  # fmt: skip
         loading = plan_load(self.shown_path, store.markers(self.shown_path), store.rating(self.shown_path),
-                            scene, sent, ids)  # fmt: skip
+                            scene, sent, ids, doomed)  # fmt: skip
         note, self.after_refresh_note = self.after_refresh_note, ""
         lines = [note, plan.status(), loading.status()]
         self.send_status.setText("\n".join(line for line in lines if line))
         self.send_button.setEnabled(self.sender is None)
         self.load_button.setEnabled(self.sender is None)
         self.send_row.show()
+
+    # Stash's markers, and deleting them
+
+    def marker_states(self):
+        """{stash id: (tagger id or None, "doomed" / "deleted in the tagger" / "")} of the scene's markers."""
+        store = self.context.service("markers")
+        state = self.stash_panel.sync_state
+        sent, doomed = state.markers(self.url), state.doomed(self.url)
+        ids = {m.get("id") for e in store.videos.values() for m in e.get("markers", [])} if store else set()
+        links = {e["stash_id"]: (tid, e) for tid, e in sent.items() if e["scene_id"] == self.scene["id"]}
+        states = {}
+        for stash_marker in self.scene.get("scene_markers") or []:
+            tagger_id, entry = links.get(stash_marker["id"], (None, {}))
+            if stash_marker["id"] in doomed:
+                why = "deleted here"
+            elif tagger_id and not entry.get("dismissed") and tagger_id not in ids:
+                why = "deleted in the tagger"
+            else:
+                why = ""
+            states[stash_marker["id"]] = (tagger_id if not entry.get("dismissed") else None, why)
+        return states
+
+    def show_markers(self):
+        """Stash's markers of the scene, the ones the next send deletes in red."""
+        if self.scene is None:
+            return
+        store = self.context.service("markers")
+        if store is not None and not self.listening:
+            store.listeners.append(lambda: QTimer.singleShot(0, self.tagger_changed))
+            self.listening = True
+        markers = sorted(self.scene.get("scene_markers") or [], key=lambda m: m.get("seconds") or 0)
+        selected = self.selected_marker()
+        states = self.marker_states()
+        self.marker_list.clear()
+        for stash_marker in markers:
+            item = QListWidgetItem(marker_text(stash_marker))
+            item.setData(Qt.UserRole, stash_marker["id"])
+            why = states[stash_marker["id"]][1]
+            if why:
+                item.setBackground(DOOMED)
+                item.setToolTip(f"Deleted at the next Send to Stash ({why}). Keep in Stash cancels it.")
+            self.marker_list.addItem(item)
+            item.setSelected(stash_marker["id"] == selected)
+        doomed = sum(1 for _tid, why in states.values() if why)
+        self.markers_title.setText(f"<b>Stash's markers ({len(markers)})</b>"
+                                   + (f" · {doomed} to delete" if doomed else ""))  # fmt: skip
+        self.marker_list.setFixedHeight(min(len(markers), 8) * 22 + 6)
+        self.markers_box.setVisible(bool(markers))
+        self.show_delete_button()
+
+    def selected_marker(self):
+        items = self.marker_list.selectedItems()
+        return items[0].data(Qt.UserRole) if items else None
+
+    def show_delete_button(self):
+        selected = self.selected_marker()
+        why = self.marker_states().get(selected, (None, ""))[1] if selected and self.scene else ""
+        self.delete_button.setText("Keep in Stash" if why else "Delete in Stash")
+        self.delete_button.setEnabled(selected is not None and self.sender is None)
+        self.delete_button.setToolTip(
+            "Cancels the deletion: the marker stays in Stash" if why else
+            "Deletes the selected marker in Stash at the next Send to Stash (and in the tagger, if it has it)"
+        )
+
+    def toggle_delete(self):
+        stash_id = self.selected_marker()
+        if stash_id is None or self.scene is None:
+            return
+        state, store = self.stash_panel.sync_state, self.context.service("markers")
+        tagger_id, why = self.marker_states()[stash_id]
+        if why == "deleted here":
+            state.spare(self.url, stash_id)
+        elif why:
+            state.keep(self.url, tagger_id)  # stays in Stash; the tagger stops following it
+        elif not (tagger_id and store is not None and self.remove_from_tagger(store, tagger_id)):
+            # Not in the tagger: remembered here. (In the tagger, deleting it there is enough:
+            # the next send deletes it in Stash, as for any marker deleted in the tagger.)
+            state.doom(self.url, stash_id, self.scene["id"])
+        state.save()
+        self.marker_list.clearSelection()  # so its red (or not) shows
+        self.after_change()
+
+    @staticmethod
+    def remove_from_tagger(store, tagger_id):
+        for path in list(store.videos):
+            index = store.index(path, tagger_id)
+            if index is not None:
+                store.remove(path, [index])
+                return True
+        return False
+
+    def tagger_changed(self):
+        if self.scene is not None and self.sender is None:
+            self.after_change()
+
+    def after_change(self):
+        client, _path_map, _problem = self.stash_panel.connection()
+        if client is not None:
+            self.show_send_status(client, self.scene)
+        self.show_markers()
 
     def send(self):
         store = self.context.service("markers")

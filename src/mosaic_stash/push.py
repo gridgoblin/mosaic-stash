@@ -2,10 +2,11 @@
 doing it: creating, updating and deleting scene markers, and setting the rating.
 
 Only markers that mosaic sent are ever updated or deleted: Stash's own markers are left
-alone, and markers loaded from Stash (origin "stash") are updated but never deleted:
-deleting one in the tagger only stops following it ("dismissed"). A marker changed (or
-deleted) in Stash since it was sent is a conflict, and is left as it is unless the user
-chooses to overwrite Stash's changes."""
+alone, unless deleted on purpose: a marker loaded from Stash (origin "stash") and then
+deleted in the tagger, or one chosen in the info panel ("delete" in the state). Keeping
+it instead stops following it ("dismissed"). A marker changed (or deleted) in Stash since
+it was sent is a conflict, and is left as it is unless the user chooses to overwrite
+Stash's changes."""
 
 from dataclasses import dataclass, field
 
@@ -55,12 +56,12 @@ def describe_values(values):
     return f"{times} {', '.join(values['tags'])}"
 
 
-QUIET = ("settle", "forget", "dismiss")  # only remembered: nothing changes in Stash or the tagger
+QUIET = ("settle", "forget", "spare")  # only remembered: nothing changes in Stash or the tagger
 
 
 @dataclass
 class Change:
-    kind: str  # create, update, delete, conflict, settle (only remember), forget, dismiss
+    kind: str  # create, update, delete, conflict; settle, forget, spare (only remembered)
     tagger_id: str
     stash_id: str = None
     values: dict = None  # the tagger's, for create and update (and conflicts it would overwrite)
@@ -102,7 +103,7 @@ class Plan:
             return "Not in Stash."
         parts = []
         for kind, words in (("create", "to send"), ("update", "changed, to send again"),
-                            ("delete", "deleted, to delete in Stash"), ("conflict", "changed in Stash")):  # fmt: skip
+                            ("delete", "to delete in Stash"), ("conflict", "changed in Stash")):  # fmt: skip
             if self.count(kind):
                 parts.append(f"{self.count(kind)} {words}")
         if self.rating == "set":
@@ -115,11 +116,12 @@ class Plan:
         return (f"{sent} up to date; " if sent else "") + "; ".join(parts) + "."
 
 
-def plan_video(path, markers, stars, scene, sent, tagger_ids=None):
+def plan_video(path, markers, stars, scene, sent, tagger_ids=None, doomed=None):
     """What sending this video's tagger markers (and rating, in stars) to its scene needs.
     sent: the state's {tagger id: entry} for this Stash. tagger_ids: every marker id the
     tagger has, in any video; a marker sent to this scene is deleted only once the
-    tagger has it nowhere (two files of one scene each keep their markers)."""
+    tagger has it nowhere (two files of one scene each keep their markers). doomed: the
+    state's {stash id: scene id} of Stash markers chosen for deletion."""
     plan = Plan(path, scene, tagger_stars=stars or 0)
     if scene is None:
         return plan
@@ -154,10 +156,6 @@ def plan_video(path, markers, stars, scene, sent, tagger_ids=None):
         if entry.get("dismissed"):
             continue
         theirs = in_stash.get(entry["stash_id"])
-        if entry.get("origin") == "stash":
-            # Loaded from Stash, deleted in the tagger: Stash keeps it, the tagger stops following it.
-            plan.changes.append(Change("dismiss" if theirs is not None else "forget", tagger_id, entry["stash_id"]))
-            continue
         if theirs is None:
             plan.changes.append(Change("forget", tagger_id))
         elif same(stash_values(theirs), entry["sent"]):
@@ -165,6 +163,15 @@ def plan_video(path, markers, stars, scene, sent, tagger_ids=None):
         else:
             plan.changes.append(Change("conflict", tagger_id, entry["stash_id"], None,
                                        note="changed in Stash, deleted in the tagger", overwrite="delete"))  # fmt: skip
+    linked = {e["stash_id"] for e in sent.values()}
+    for stash_id, scene_id in (doomed or {}).items():
+        if scene_id != scene["id"] or stash_id in linked:
+            continue
+        theirs = in_stash.get(stash_id)
+        if theirs is None:
+            plan.changes.append(Change("spare", None, stash_id))  # gone already
+        else:
+            plan.changes.append(Change("delete", None, stash_id, stash_values(theirs), note="deleted in the info panel"))
     plan.stash_stars = to_stars(scene.get("rating100"))
     if plan.tagger_stars and not plan.stash_stars:
         plan.rating = "set"
@@ -173,20 +180,22 @@ def plan_video(path, markers, stars, scene, sent, tagger_ids=None):
     return plan
 
 
-def plan_all(client, path_map, store_videos, sent, progress=None):
+def plan_all(client, path_map, store_videos, sent, progress=None, doomed=None):
     """Plans for every video with markers or a rating in the tagger, and for the scenes
     that only have markers sent before (deleted from the tagger since). store_videos:
     a copy of the tagger's {path: entry}. progress(done, total) while asking Stash."""
     videos = [(p, e) for p, e in store_videos.items() if e.get("markers") or e.get("rating")]
     tagger_ids = {m.get("id") for _path, entry in videos for m in entry.get("markers", [])}
-    orphan_scenes = sorted({e["scene_id"] for tid, e in sent.items() if tid not in tagger_ids and not e.get("dismissed")})
+    orphan_scenes = sorted({e["scene_id"] for tid, e in sent.items() if tid not in tagger_ids and not e.get("dismissed")}
+                           | set((doomed or {}).values()))
     total = len(videos) + len(orphan_scenes)
     plans, seen = [], set()
     for done, (path, entry) in enumerate(videos):
         if progress:
             progress(done, total)
         scene = find_scene(client, path_map, path, entry.get("oshash"))
-        plans.append(plan_video(path, entry.get("markers", []), entry.get("rating", 0), scene, sent, tagger_ids))
+        plans.append(plan_video(path, entry.get("markers", []), entry.get("rating", 0), scene, sent, tagger_ids,
+                                doomed))
         if scene is not None:
             seen.add(scene["id"])
     for done, scene_id in enumerate(orphan_scenes, len(videos)):
@@ -196,9 +205,10 @@ def plan_all(client, path_map, store_videos, sent, progress=None):
             continue
         scene = scene_by_id(client, scene_id)
         if scene is not None:
-            plans.append(plan_video("", [], 0, scene, sent, tagger_ids))
+            plans.append(plan_video("", [], 0, scene, sent, tagger_ids, doomed))
         else:  # the scene itself is gone: nothing left to delete
             gone = [Change("forget", tid) for tid, e in sent.items() if e["scene_id"] == scene_id]
+            gone += [Change("spare", None, sid) for sid, sc in (doomed or {}).items() if sc == scene_id]
             plans.append(Plan("", {"id": scene_id}, changes=gone))
     if progress:
         progress(total, total)
@@ -264,16 +274,17 @@ def apply(client, tags, state, url, plans, overwrite=False, replace_rating=False
                                                       "sent": change.values, **origin})  # fmt: skip
                 elif kind == "delete":
                     client.query(queries.DELETE_MARKER, {"id": change.stash_id})
-                    state.set(url, change.tagger_id, None)
+                    if change.tagger_id is None:
+                        state.spare(url, change.stash_id)
+                    else:
+                        state.set(url, change.tagger_id, None)
                     result.deleted += 1
+                elif kind == "spare":
+                    state.spare(url, change.stash_id)
                 elif kind == "settle":
                     origin = sent_origin(state, url, change.tagger_id)
                     state.set(url, change.tagger_id, {"stash_id": change.stash_id, "scene_id": scene_id,
                                                       "sent": change.values, **origin})  # fmt: skip
-                elif kind == "dismiss":
-                    entry = state.markers(url).get(change.tagger_id)
-                    if entry is not None:
-                        state.set(url, change.tagger_id, {**entry, "dismissed": True})
                 elif kind == "forget":
                     state.set(url, change.tagger_id, None)
             except StashError as error:

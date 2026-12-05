@@ -15,8 +15,10 @@ def state_path():
 
 
 class SyncState:
-    """{"stashes": {url: {"markers": {tagger id: {"stash_id", "scene_id", "sent"}}}}},
-    where sent is {"seconds", "end_seconds", "tags"}. Safe to use from several threads."""
+    """{"stashes": {url: {"markers": {tagger id: {"stash_id", "scene_id", "sent"}},
+                          "delete": {stash id: scene id}}}},
+    where sent is {"seconds", "end_seconds", "tags"}, and delete lists Stash markers to
+    delete at the next send (chosen in the info panel). Safe to use from several threads."""
 
     def __init__(self, path=None):
         self.path = path or state_path()
@@ -47,6 +49,26 @@ class SyncState:
                 markers.pop(tagger_id, None)
             else:
                 markers[tagger_id] = entry
+
+    def doomed(self, url):
+        """{stash marker id: scene id} of the markers to delete at the next send."""
+        with self.lock:
+            return dict(self.data["stashes"].get(url, {}).get("delete", {}))
+
+    def doom(self, url, stash_id, scene_id):
+        with self.lock:
+            self.data["stashes"].setdefault(url, {}).setdefault("delete", {})[stash_id] = scene_id
+
+    def spare(self, url, stash_id):
+        with self.lock:
+            self.data["stashes"].get(url, {}).get("delete", {}).pop(stash_id, None)
+
+    def keep(self, url, tagger_id):
+        """A marker deleted in the tagger stays in Stash: the tagger stops following it."""
+        with self.lock:
+            entry = self.data["stashes"].get(url, {}).get("markers", {}).get(tagger_id)
+            if entry is not None:
+                entry["dismissed"] = True
 
     def save(self):
         with self.lock:

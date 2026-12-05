@@ -99,12 +99,13 @@ class Sender:
         """The tagger's markers and rating of this video."""
         entry = self.copy_entry(path)
         ids = {m.get("id") for e in self.store.videos.values() for m in e.get("markers", [])}
-        self.start(lambda client, path_map, sent: [self.plan_one(client, path_map, path, entry, sent, ids)])
+        self.start(lambda client, path_map, sent, doomed: [self.plan_one(client, path_map, path, entry, sent, ids,
+                                                                         doomed)])
 
     def send_all(self):
         videos = {path: self.copy_entry(path) for path in list(self.store.videos)}
-        self.start(lambda client, path_map, sent: push.plan_all(
-            client, path_map, videos, sent, self.progress("Asking Stash")))
+        self.start(lambda client, path_map, sent, doomed: push.plan_all(
+            client, path_map, videos, sent, self.progress("Asking Stash"), doomed))
 
     def copy_entry(self, path):
         """A copy, read in the window's thread: the tagger may change it meanwhile."""
@@ -113,9 +114,9 @@ class Sender:
                 "markers": [dict(m, tags=list(m["tags"])) for m in entry.get("markers", [])]}  # fmt: skip
 
     @staticmethod
-    def plan_one(client, path_map, path, entry, sent, tagger_ids):
+    def plan_one(client, path_map, path, entry, sent, tagger_ids, doomed):
         scene = push.find_scene(client, path_map, path, entry.get("oshash"))
-        return push.plan_video(path, entry["markers"], entry["rating"], scene, sent, tagger_ids)
+        return push.plan_video(path, entry["markers"], entry["rating"], scene, sent, tagger_ids, doomed)
 
     def start(self, make_plans):
         client, path_map, problem = self.panel.connection()
@@ -124,9 +125,9 @@ class Sender:
             self.done()
             return
         state, url = self.panel.sync_state, client.base()
-        sent = state.markers(url)
+        sent, doomed = state.markers(url), state.doomed(url)
         self.report("Asking Stash…")
-        self.panel.run(lambda: (make_plans(client, path_map, sent), TagMap(client)),
+        self.panel.run(lambda: (make_plans(client, path_map, sent, doomed), TagMap(client)),
                        lambda result: self.planned(client, state, url, result))
 
     def planned(self, client, state, url, result):
@@ -253,16 +254,16 @@ class Loader(Sender):
         entry = self.copy_entry(path)
         ids = {m.get("id") for e in self.store.videos.values() for m in e.get("markers", [])}
 
-        def plans(client, path_map, sent):
+        def plans(client, path_map, sent, doomed):
             scene = push.find_scene(client, path_map, path, entry.get("oshash"))
-            return [pull.plan_load(path, entry["markers"], entry["rating"], scene, sent, ids)], 0
+            return [pull.plan_load(path, entry["markers"], entry["rating"], scene, sent, ids, doomed)], 0
 
         self.begin(plans)
 
     def load_all(self):
         videos = {path: self.copy_entry(path) for path in list(self.store.videos)}
-        self.begin(lambda client, path_map, sent: pull.plan_load_all(
-            client, path_map, videos, sent, os.path.isfile, self.progress("Asking Stash")))
+        self.begin(lambda client, path_map, sent, doomed: pull.plan_load_all(
+            client, path_map, videos, sent, os.path.isfile, self.progress("Asking Stash"), doomed))
 
     def begin(self, make_plans):
         client, path_map, problem = self.panel.connection()
@@ -271,9 +272,9 @@ class Loader(Sender):
             self.done()
             return
         state, url = self.panel.sync_state, client.base()
-        sent = state.markers(url)
+        sent, doomed = state.markers(url), state.doomed(url)
         self.report("Asking Stash…")
-        self.panel.run(lambda: make_plans(client, path_map, sent), lambda result: self.loaded(state, url, result))
+        self.panel.run(lambda: make_plans(client, path_map, sent, doomed), lambda result: self.loaded(state, url, result))
 
     def loaded(self, state, url, result):
         if isinstance(result, Exception):

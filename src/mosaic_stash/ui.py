@@ -64,7 +64,7 @@ class StashPanel(QWidget):
         self.on_filter_added = None  # called when another panel adds a filter (to show this one)
         self.sync_state = SyncState()  # what was sent to Stash (stash.json)
         self.sender = None  # the Send all in progress
-        self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="stash")
+        self.pool = ThreadPoolExecutor(max_workers=4, thread_name_prefix="stash")
         self.bridge = _Bridge()
 
         self.status = QLabel()

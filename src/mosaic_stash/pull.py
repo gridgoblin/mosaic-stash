@@ -63,7 +63,7 @@ class LoadPlan:
         return ("From Stash: " + "; ".join(parts) + ".") if parts else ""
 
 
-def plan_load(path, markers, stars, scene, sent, tagger_ids=()):
+def plan_load(path, markers, stars, scene, sent, tagger_ids=(), doomed=None):
     """What loading this scene into the tagger's markers of path needs. sent: the state's
     {tagger id: entry} for this Stash; tagger_ids: every marker id the tagger has."""
     plan = LoadPlan(path, scene, tagger_stars=stars or 0)
@@ -79,6 +79,8 @@ def plan_load(path, markers, stars, scene, sent, tagger_ids=()):
             continue
         in_stash.add(stash_marker["id"])
         link = links.get(stash_marker["id"])
+        if link is None and stash_marker["id"] in (doomed or {}):
+            continue  # to be deleted in Stash: not loaded
         if link is None:
             twin = next((m for m in markers if m.get("id") and m["id"] not in linked
                          and same(tagger_values(m), theirs)), None)  # fmt: skip
@@ -123,7 +125,7 @@ def plan_load(path, markers, stars, scene, sent, tagger_ids=()):
     return plan
 
 
-def plan_load_all(client, path_map, store_videos, sent, here, progress=None):
+def plan_load_all(client, path_map, store_videos, sent, here, progress=None, doomed=None):
     """Plans for every Stash scene with markers whose file is on this computer, and for
     the scenes of markers followed before (whose markers may all be gone since).
     store_videos: a copy of the tagger's {path: entry}; here(path): the file exists."""
@@ -148,7 +150,8 @@ def plan_load_all(client, path_map, store_videos, sent, here, progress=None):
             away += 1
             continue
         entry = store_videos.get(path, {})
-        plans.append(plan_load(path, entry.get("markers", []), entry.get("rating", 0), scene, sent, tagger_ids))
+        plans.append(plan_load(path, entry.get("markers", []), entry.get("rating", 0), scene, sent, tagger_ids,
+                               doomed))
     if progress:
         progress(total, total)
     return plans, away

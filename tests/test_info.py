@@ -69,7 +69,8 @@ def test_the_scene_of_the_video_playing_by_its_oshash(plugin, player, stash, vid
     assert "A Clip" in text and "Example Studio" in text
     assert plugin.info.stars.value == 4 and plugin.info.rating_label.text() == "4 / 5"
     assert "played 3×" in text and "O-count 1" in text and "Shot on a sunny day." in text
-    assert "Alice Example" in text and "Outdoor" in text and "1:15 Outdoor" in text
+    assert "Alice Example" in text and "Outdoor" in text
+    assert [plugin.info.marker_list.item(i).text() for i in range(plugin.info.marker_list.count())] == ["1:15  Outdoor"]
     assert f"{stash.url}/scenes/7" in text
     wait_until(plugin.info.cover.isVisible, 10, "no cover")
     assert plugin.info.cover.pixmap().width() == 64
@@ -244,3 +245,40 @@ def test_load_all(plugin, stash, tagger_store, answers):
     assert "1 scene not on this computer, left out" in answers[0]
     assert [m["tags"] for m in tagger_store.markers(plugin.copy)] == [["day"]]
     assert panel.load_all_button.isEnabled()
+
+
+def rows(info):
+    return [(info.marker_list.item(i).text(), info.marker_list.item(i).background().style() != Qt.NoBrush)
+            for i in range(info.marker_list.count())]  # fmt: skip
+
+
+def test_deleting_stash_markers_from_the_info_panel(plugin, stash, video, tagger_store, answers):
+    stash.scenes = [scene("7", "A Clip", "/x.mp4", oshash=oshash(video), scene_markers=[
+        {"id": "900", "seconds": 3.0, "end_seconds": None, "title": "", "primary_tag": {"name": "Outdoor"}, "tags": []},
+        {"id": "901", "seconds": 9.0, "end_seconds": None, "title": "", "primary_tag": {"name": "day"}, "tags": []},
+    ])]  # fmt: skip
+    plugin.info_dock.setVisible(True)
+    info_text(plugin)
+    info = plugin.info
+    assert rows(info) == [("0:03  Outdoor", False), ("0:09  day", False)]
+    info.marker_list.item(0).setSelected(True)
+    assert info.delete_button.text() == "Delete in Stash"
+    info.delete_button.click()  # not in the tagger: remembered for the next send
+    assert rows(info) == [("0:03  Outdoor", True), ("0:09  day", False)]
+    assert not info.marker_list.selectedItems() and "1 to delete" in info.markers_title.text()
+    info.marker_list.item(0).setSelected(True)
+    assert info.delete_button.text() == "Keep in Stash"
+    info.delete_button.click()  # changed my mind
+    assert rows(info) == [("0:03  Outdoor", False), ("0:09  day", False)]
+    info.marker_list.item(0).setSelected(True)
+    info.delete_button.click()
+    info.load_button.click()  # the other one comes into the tagger; this one doesn't
+    wait_until(lambda: "loaded" in info.send_status.text(), 10, info.send_status.text())
+    wait_until(lambda: info.marker_list.count() == 2 and info.sender is None, 10, "not shown again")
+    assert [m["tags"] for m in tagger_store.markers(video)] == [["day"]]
+    tagger_store.remove(video, [0])  # deleted in the tagger: red too
+    wait_until(lambda: rows(info)[1][1], 5, "not red")
+    info.send_button.click()
+    wait_until(lambda: "Markers 2 deleted" in info.send_status.text(), 10, info.send_status.text())
+    assert "<b>2</b> to delete" in answers[-1]
+    assert stash.scenes[0]["scene_markers"] == []

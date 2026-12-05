@@ -63,7 +63,7 @@ The video is looked up by its oshash first (the same fingerprint Stash computes)
 
 - **Create:** markers not sent yet. The first tag becomes the marker's primary tag, the others its tags; the title stays empty, so Stash shows the primary tag.
 - **Update:** markers changed in the tagger since they were sent.
-- **Delete:** markers deleted in the tagger (in every file of the scene) that mosaic had sent. **Markers made in Stash itself are never deleted** (those loaded into the tagger can be updated: see below).
+- **Delete:** markers deleted in the tagger (in every file of the scene) that mosaic sent or loaded, and the Stash markers chosen in the info panel (see below). Other markers made in Stash are never touched.
 - **Tags** that Stash doesn't have yet are created, and listed first.
 - **Rating:** the tagger's rating is sent when Stash has none. When Stash has another one, a box asks whether to replace it (off by default).
 - **Conflicts:** a marker sent before and then changed, or deleted, in Stash is left as Stash has it, unless you choose **Overwrite Stash's changes with the tagger's**.
@@ -81,7 +81,16 @@ The info panel also says how the video's markers stand, such as "2 up to date; 1
 - **Conflicts:** changed on both sides. The tagger's version stays, unless you choose **Take Stash's version**.
 - **Rating:** Stash's rating is loaded when the tagger has none; when both differ, a box asks.
 
-Loaded markers stay linked to Stash's: a change in the tagger can be sent back, and a change in Stash loaded again. Deleting a loaded marker in the tagger never deletes it in Stash: the tagger only stops following it, and it isn't loaded again. Markers made in Stash are never deleted by mosaic.
+Loaded markers stay linked to Stash's: a change in the tagger can be sent back, and a change in Stash loaded again.
+
+## Deleting Stash's markers
+
+The info panel lists the scene's Stash markers. Those the next **Send to Stash** deletes have a light red background:
+
+- markers deleted in the tagger that came from Stash (or were sent to it);
+- markers chosen here: select one and click **Delete in Stash** (if the tagger has it, it is deleted there too).
+
+Select a red one and click **Keep in Stash** to cancel: it stays in Stash (a marker deleted in the tagger is then no longer followed, and isn't loaded again). Nothing is deleted before the send's confirmation, which lists them. A marker waiting to be deleted isn't loaded into the tagger.
 
 Stash is asked in the background: the videos keep playing while it answers.
 
